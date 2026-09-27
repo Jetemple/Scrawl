@@ -1,0 +1,193 @@
+import DictationBridge
+import SwiftUI
+import UIKit
+
+struct KeyboardView: View {
+    @ObservedObject var model: KeyboardModel
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(model.statusText ?? " ")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 34)
+            ZStack {
+                MicButton(mode: model.mode) { model.tapMic(openURL: openURL) }
+                if case .capturing = model.mode {
+                    HStack {
+                        Spacer()
+                        Button(action: model.cancel) {
+                            Image(systemName: "xmark")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 48, height: 48)
+                                .background(KeyStyle.functionFill, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Cancel recording")
+                    }
+                    .padding(.trailing, 24)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            HStack(spacing: 6) {
+                if model.showsGlobe {
+                    GlobeKey(controller: model.controller)
+                        .frame(width: 48)
+                        .background(KeyStyle.functionFill, in: RoundedRectangle(cornerRadius: 6))
+                }
+                KeyButton(fill: KeyStyle.keyFill, action: model.insertSpace) {
+                    Text("space")
+                }
+                KeyButton(fill: KeyStyle.functionFill, action: model.deleteBackward) {
+                    Image(systemName: "delete.left")
+                }
+                .frame(width: 60)
+                .accessibilityLabel("Delete")
+                KeyButton(fill: KeyStyle.functionFill, action: model.insertReturn) {
+                    Image(systemName: "return")
+                }
+                .frame(width: 72)
+                .accessibilityLabel("Return")
+            }
+            .frame(height: 46)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+    }
+}
+
+private enum KeyStyle {
+    static let keyFill = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white
+    })
+    static let functionFill = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.27, alpha: 1) : UIColor(white: 0.68, alpha: 1)
+    })
+}
+
+private struct MicButton: View {
+    let mode: KeyboardMode
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle()
+                        .fill(fill)
+                        .frame(width: 84, height: 84)
+                    icon
+                }
+                caption
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(mode == .transcribing)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var fill: Color {
+        switch mode {
+        case .ready: .accentColor
+        case .capturing: .red
+        case .needsArm, .needsFullAccess, .transcribing: Color(uiColor: .systemGray3)
+        }
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        switch mode {
+        case .transcribing:
+            ProgressView()
+                .tint(.white)
+        default:
+            Image(systemName: symbolName)
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+    }
+
+    private var symbolName: String {
+        switch mode {
+        case .needsFullAccess: "exclamationmark.triangle.fill"
+        case .needsArm: "mic.slash.fill"
+        case .ready, .transcribing: "mic.fill"
+        case .capturing: "stop.fill"
+        }
+    }
+
+    @ViewBuilder
+    private var caption: some View {
+        switch mode {
+        case .needsFullAccess:
+            Text("Allow Full Access")
+        case .needsArm:
+            Text("Open Scrawl")
+        case .ready:
+            Text("Tap to dictate")
+        case let .capturing(startedAt):
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                Text(Duration.seconds(max(0, context.date.timeIntervalSince(startedAt))).formatted(.time(pattern: .minuteSecond)))
+            }
+        case .transcribing:
+            Text("Transcribing…")
+        }
+    }
+
+    private var accessibilityText: String {
+        switch mode {
+        case .needsFullAccess: "Allow Full Access"
+        case .needsArm: "Open Scrawl to turn on the mic"
+        case .ready: "Start dictation"
+        case .capturing: "Stop dictation"
+        case .transcribing: "Transcribing"
+        }
+    }
+}
+
+private struct KeyButton<Label: View>: View {
+    let fill: Color
+    let action: @MainActor () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .font(.body)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(fill, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The system globe key: `handleInputModeList(from:with:)` gives the standard tap-to-switch and
+/// hold-for-list behavior, which needs a real `UIButton` target.
+private struct GlobeKey: UIViewRepresentable {
+    weak var controller: UIInputViewController?
+
+    func makeUIView(context _: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(UIImage(systemName: "globe"), for: .normal)
+        button.tintColor = .label
+        button.accessibilityLabel = "Next keyboard"
+        if let controller {
+            button.addTarget(
+                controller,
+                action: #selector(UIInputViewController.handleInputModeList(from:with:)),
+                for: .allTouchEvents
+            )
+        }
+        return button
+    }
+
+    func updateUIView(_: UIButton, context _: Context) {}
+}

@@ -1,0 +1,188 @@
+import Foundation
+
+/// The keyboard's half of the bridge: what the mic button does, the start/stop/cancel signals,
+/// consume-once insertion, and starting a recording by itself when Jack comes back from arming
+/// the app. UI-free so `swift test` covers it.
+@MainActor
+public final class KeyboardClient {
+    public enum MicAction: Equatable, Sendable {
+        case none
+        case openApp
+    }
+
+    /// How long the app gets to pick up a start request before the keyboard gives up on it.
+    public static let startTimeout: TimeInterval = 2
+    /// How long after "Open Scrawl" a return to the keyboard still starts recording by itself.
+    public static let armIntentWindow: TimeInterval = 60
+    private static let armIntentKey = "armIntentAt"
+
+    public private(set) var mode: KeyboardMode = .needsArm
+    public private(set) var pendingRequestID: UUID?
+    public var hasFullAccess: () -> Bool = { false }
+    public var textBeforeCursor: () -> String? = { nil }
+    public var onInsert: ((String) -> Void)?
+    public var onChange: (() -> Void)?
+
+    private let store: SharedStateStore?
+    private let mailbox: ResultMailbox?
+    private let signals: BridgeSignaling
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private var state: BridgeState = .idle
+    private var pendingIssuedAt: Date?
+    private var notice: String?
+    private var isVisible = false
+
+    /// `directory` is the App Group container, nil when the keyboard can't reach it.
+    public init(
+        directory: URL?,
+        signals: BridgeSignaling,
+        defaults: UserDefaults = .standard,
+        now: @escaping () -> Date = { Date() }
+    ) {
+        store = directory.map { SharedStateStore(directory: $0) }
+        mailbox = directory.map { ResultMailbox(directory: $0) }
+        self.signals = signals
+        self.defaults = defaults
+        self.now = now
+    }
+
+    /// The status line: the latest notice, else the app's reason for turning the mic off.
+    public var statusText: String? {
+        if let notice { return notice }
+        return mode == .needsArm ? state.message : nil
+    }
+
+    /// Darwin notifications arrive on the main thread.
+    public func startListening() {
+        signals.observe(.stateChanged) { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        signals.observe(.resultReady) { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    public func becameVisible() {
+        isVisible = true
+        refresh()
+    }
+
+    /// The keyboard is going away. Cancel a recording it started, and drop a pending result so
+    /// the text can't land in a different field later. A finished transcript still reaches the
+    /// app's Recent list.
+    public func becameHidden() {
+        isVisible = false
+        guard pendingRequestID != nil else { return }
+        if mode != .transcribing {
+            signals.post(.cancelCapture)
+        }
+        clearPending()
+    }
+
+    public func refresh() {
+        reload()
+        onChange?()
+    }
+
+    public func tapMic() -> MicAction {
+        reload()
+        notice = nil
+        defer { onChange?() }
+        switch mode {
+        case .needsFullAccess:
+            notice = store != nil && !hasFullAccess()
+                ? "Turn on Allow Full Access in Settings > General > Keyboard > Keyboards > Scrawl."
+                : "The keyboard can't reach the Scrawl app. Reinstall it from Xcode."
+            return .none
+        case .needsArm:
+            clearPending()
+            defaults.set(now().timeIntervalSinceReferenceDate, forKey: Self.armIntentKey)
+            return .openApp
+        case .ready:
+            // A second tap before the app answers still means stop: Darwin notifications arrive
+            // in order, so the app starts and then stops.
+            if pendingRequestID == nil {
+                beginCapture()
+            } else {
+                signals.post(.stopCapture)
+            }
+            return .none
+        case .capturing:
+            signals.post(.stopCapture)
+            return .none
+        case .transcribing:
+            return .none
+        }
+    }
+
+    /// The ✕ button: throw away the recording in progress.
+    public func cancel() {
+        guard pendingRequestID != nil else { return }
+        signals.post(.cancelCapture)
+        clearPending()
+        onChange?()
+    }
+
+    public func appDidNotOpen() {
+        defaults.removeObject(forKey: Self.armIntentKey)
+        notice = "Open the Scrawl app and turn on the mic."
+        onChange?()
+    }
+
+    private func reload() {
+        let current = now()
+        state = store?.readState() ?? .idle
+        collectResult(now: current)
+        if pendingRequestID != nil, state.requestID != pendingRequestID,
+           let issuedAt = pendingIssuedAt, current.timeIntervalSince(issuedAt) > Self.startTimeout {
+            clearPending()
+            notice = "Scrawl didn't respond. Try again."
+        }
+        mode = KeyboardMode.resolve(hasFullAccess: store != nil && hasFullAccess(), state: state, now: current)
+        startIfJustArmed(now: current)
+    }
+
+    private func collectResult(now current: Date) {
+        guard let requestID = pendingRequestID,
+              let result = mailbox?.consume(requestID: requestID, now: current) else { return }
+        clearPending()
+        if let text = result.text, !text.isEmpty {
+            notice = nil
+            onInsert?(InsertionSpacing.text(text, insertedAfter: textBeforeCursor()))
+        } else {
+            notice = result.errorMessage ?? "Nothing was transcribed."
+        }
+    }
+
+    private func startIfJustArmed(now current: Date) {
+        guard defaults.object(forKey: Self.armIntentKey) != nil else { return }
+        let intentAt = Date(timeIntervalSinceReferenceDate: defaults.double(forKey: Self.armIntentKey))
+        if current.timeIntervalSince(intentAt) > Self.armIntentWindow {
+            defaults.removeObject(forKey: Self.armIntentKey)
+            return
+        }
+        guard isVisible, mode == .ready, pendingRequestID == nil else { return }
+        defaults.removeObject(forKey: Self.armIntentKey)
+        beginCapture()
+    }
+
+    private func beginCapture() {
+        guard let store else { return }
+        let request = BridgeRequest(issuedAt: now())
+        do {
+            try store.writeRequest(request)
+        } catch {
+            notice = "Couldn't reach Scrawl: \(error.localizedDescription)"
+            return
+        }
+        pendingRequestID = request.id
+        pendingIssuedAt = request.issuedAt
+        signals.post(.startCapture)
+    }
+
+    private func clearPending() {
+        pendingRequestID = nil
+        pendingIssuedAt = nil
+    }
+}
