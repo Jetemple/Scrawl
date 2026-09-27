@@ -3,7 +3,7 @@ import DictationBridge
 import Foundation
 import SpeechBench
 
-/// Records the bake-off prompts through the hot mic, runs both engines on the same clips, and
+/// Records the bake-off prompts through the hot mic, runs every engine on the same clips, and
 /// writes `Documents/bench/results.json`. Clips stay until Jack deletes them.
 @MainActor
 final class BenchModel: ObservableObject {
@@ -68,34 +68,37 @@ final class BenchModel: ObservableObject {
 
         status = "Warming up Parakeet…"
         await app.transcription.warmUp()
-        var samples: [BenchSample] = []
-        for prompt in clips {
-            status = "Parakeet: \(prompt.id)"
-            let result = await sample(engine: "parakeet-v3", prompt: prompt) { url in
-                try await app.transcription.rawTranscribe(url)
+        var samples = await pass("parakeet-v3", label: "Parakeet", clips: clips) { url in
+            try await app.transcription.rawTranscribe(url)
+        }
+        // An engine that can't load is skipped, and the other engines' results are still saved.
+        var skipped: [String] = []
+
+        status = "Loading Apple's on-device recognizer…"
+        do {
+            let apple = try await AppleSpeechEngine.load()
+            // One untimed pass, so first-call setup doesn't count against Apple.
+            _ = try? await apple.transcribe(clipURL(clips[0].id))
+            samples += await pass("apple-on-device", label: "Apple", clips: clips) { url in
+                try await apple.transcribe(url)
             }
-            samples.append(result)
+        } catch {
+            skipped.append("Apple skipped: \(error.localizedDescription)")
         }
 
         status = "Loading WhisperKit. The first run downloads and compiles the model and can take minutes. Keep Scrawl open."
-        let whisper: WhisperKitEngine
         do {
-            whisper = try await WhisperKitEngine.load()
-        } catch {
-            status = "WhisperKit failed to load: \(error.localizedDescription)"
-            return
-        }
-        // One untimed pass, so first-call setup doesn't count against WhisperKit.
-        _ = try? await whisper.transcribe(clipURL(clips[0].id))
-        for prompt in clips {
-            status = "WhisperKit: \(prompt.id)"
-            let result = await sample(engine: "whisperkit/\(whisper.modelName)", prompt: prompt) { url in
+            let whisper = try await WhisperKitEngine.load()
+            // One untimed pass, so first-call setup doesn't count against WhisperKit.
+            _ = try? await whisper.transcribe(clipURL(clips[0].id))
+            samples += await pass("whisperkit/\(whisper.modelName)", label: "WhisperKit", clips: clips) { url in
                 try await whisper.transcribe(url)
             }
-            samples.append(result)
+        } catch {
+            skipped.append("WhisperKit skipped: \(error.localizedDescription)")
         }
 
-        save(BenchReport(createdAt: Date(), samples: samples))
+        save(BenchReport(createdAt: Date(), samples: samples), skipped: skipped)
     }
 
     private var reportURL: URL {
@@ -139,6 +142,20 @@ final class BenchModel: ObservableObject {
         }
     }
 
+    private func pass(
+        _ engine: String,
+        label: String,
+        clips: [BenchPrompt],
+        transcribe: (URL) async throws -> String
+    ) async -> [BenchSample] {
+        var samples: [BenchSample] = []
+        for prompt in clips {
+            status = "\(label): \(prompt.id)"
+            await samples.append(sample(engine: engine, prompt: prompt, transcribe: transcribe))
+        }
+        return samples
+    }
+
     /// A failed transcription scores as empty text (WER 1.0), so failures count against the engine.
     private func sample(
         engine: String,
@@ -157,14 +174,14 @@ final class BenchModel: ObservableObject {
         )
     }
 
-    private func save(_ report: BenchReport) {
+    private func save(_ report: BenchReport, skipped: [String]) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         do {
             try encoder.encode(report).write(to: reportURL, options: .atomic)
             self.report = report
-            status = "Done. Results saved."
+            status = (["Done. Results saved."] + skipped).joined(separator: " ")
         } catch {
             status = "Couldn't save results: \(error.localizedDescription)"
         }
