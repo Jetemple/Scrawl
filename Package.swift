@@ -20,6 +20,7 @@ let package = Package(
         .library(name: "SettingsStore", targets: ["SettingsStore"]),
         .library(name: "Permissions", targets: ["Permissions"]),
         .library(name: "RecordingOverlay", targets: ["RecordingOverlay"]),
+        .library(name: "DictationBridge", targets: ["DictationBridge"]),
     ],
     dependencies: [
         .package(
@@ -87,6 +88,7 @@ let package = Package(
         .target(name: "SettingsStore"),
         .target(name: "Permissions"),
         .target(name: "RecordingOverlay"),
+        .target(name: "DictationBridge"),
         .testTarget(
             name: "AppUITests",
             dependencies: [
@@ -158,6 +160,12 @@ let package = Package(
             name: "RecordingOverlayTests",
             dependencies: [
                 "RecordingOverlay",
+            ]
+        ),
+        .testTarget(
+            name: "DictationBridgeTests",
+            dependencies: [
+                "DictationBridge",
             ]
         ),
     ]
