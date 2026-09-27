@@ -1,0 +1,47 @@
+import DictationBridge
+import SwiftUI
+
+struct MicSection: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Section {
+            if model.justArmedFromKeyboard {
+                Label("Mic is on. Tap ◀ in the top-left corner to go back.", systemImage: "arrow.uturn.backward")
+                    .font(.headline)
+                    .foregroundStyle(.tint)
+            }
+            LabeledContent("Status", value: statusText)
+            if let message = model.hostMessage {
+                Text(message)
+                    .foregroundStyle(.secondary)
+            }
+            if let error = model.errorMessage {
+                Text(error)
+                    .foregroundStyle(.red)
+            }
+            if model.phase == .idle {
+                Button("Turn on mic") {
+                    Task { await model.arm() }
+                }
+            } else {
+                Button("Turn off mic", role: .destructive) {
+                    model.disarm()
+                }
+            }
+        } header: {
+            Text("Mic")
+        } footer: {
+            Text("While the mic is on, iOS shows an orange dot. Audio is kept only while you dictate and is deleted after transcription. The mic turns itself off after 3 minutes without dictation.")
+        }
+    }
+
+    private var statusText: String {
+        switch model.phase {
+        case .idle: "Off"
+        case .armed: "On, ready"
+        case .capturing: "Listening"
+        case .transcribing: "Transcribing"
+        }
+    }
+}
