@@ -10,6 +10,7 @@ excluded:
   - .build
   - .worktrees
   - .swiftpm
+  - .local
 
 disabled_rules:
   # Comma placement is owned by SwiftFormat (trailingCommas); don't tug-of-war.

@@ -75,4 +75,4 @@ jobs:
           bin="$(find "$RUNNER_TEMP/swiftformat-bin" -type f -name swiftformat | head -1)"
           chmod +x "$bin"
           "$bin" --version
-          "$bin" Sources Tests --lint
+          "$bin" Sources Tests ios/ScrawlMobile ios/ScrawlKeyboard --lint

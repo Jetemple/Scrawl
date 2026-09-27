@@ -7,8 +7,13 @@ APP_NAME := Scrawl
 APP_BUNDLE := $(APP_NAME).app
 EXECUTABLE_TARGET := ScrawlApp
 SWIFT_ARCH_FLAGS := $(foreach arch,$(BUILD_ARCHS),--arch $(arch))
+IOS_DIR := ios
+IOS_DERIVED := .local/ios-build
+IOS_DEVICE ?=
+IOS_BUNDLE_ID := com.jetemple.scrawl.mobile
+IOS_XCODEBUILD := xcodebuild -project $(IOS_DIR)/ScrawlMobile.xcodeproj -scheme ScrawlMobile -configuration Debug -derivedDataPath $(IOS_DERIVED)
 
-.PHONY: build install uninstall clean test coverage lint format format-check run run-debug snapshots-models snapshots-preferences check-deps doctor
+.PHONY: build install uninstall clean test coverage lint format format-check run run-debug snapshots-models snapshots-preferences check-deps doctor ios-project ios-build-sim ios-build-device ios-require-device ios-install ios-launch ios-diagnostics ios-bench-results
 
 check-deps:
 	@command -v swift >/dev/null 2>&1 || { echo "Error: swift is not installed. Install Xcode command line tools: xcode-select --install"; exit 1; }
@@ -42,11 +47,11 @@ lint:
 
 format:
 	@command -v swiftformat >/dev/null 2>&1 || { echo "Error: swiftformat not installed. Run: brew install swiftformat"; exit 1; }
-	swiftformat Sources Tests
+	swiftformat Sources Tests ios/ScrawlMobile ios/ScrawlKeyboard
 
 format-check:
 	@command -v swiftformat >/dev/null 2>&1 || { echo "Error: swiftformat not installed. Run: brew install swiftformat"; exit 1; }
-	swiftformat Sources Tests --lint
+	swiftformat Sources Tests ios/ScrawlMobile ios/ScrawlKeyboard --lint
 
 run:
 	./scripts/run-local.sh
@@ -74,3 +79,30 @@ uninstall:
 clean:
 	swift package clean
 	rm -rf .build/install
+
+ios-project:
+	@command -v xcodegen >/dev/null 2>&1 || { echo "Error: xcodegen not installed. Run: brew install xcodegen"; exit 1; }
+	cd $(IOS_DIR) && xcodegen generate
+
+ios-build-sim: ios-project
+	$(IOS_XCODEBUILD) -destination 'generic/platform=iOS Simulator' build
+
+ios-build-device: ios-project
+	$(IOS_XCODEBUILD) -destination 'generic/platform=iOS' -allowProvisioningUpdates build
+
+ios-require-device:
+	@test -n "$(IOS_DEVICE)" || { echo "Error: set IOS_DEVICE (xcrun devicectl list devices)"; exit 1; }
+
+ios-install: ios-require-device
+	xcrun devicectl device install app --device $(IOS_DEVICE) $(IOS_DERIVED)/Build/Products/Debug-iphoneos/ScrawlMobile.app
+
+ios-launch: ios-require-device
+	xcrun devicectl device process launch --device $(IOS_DEVICE) $(IOS_BUNDLE_ID)
+
+ios-diagnostics: ios-require-device
+	mkdir -p .local/ios-diagnostics
+	xcrun devicectl device copy from --device $(IOS_DEVICE) --domain-type appDataContainer --domain-identifier $(IOS_BUNDLE_ID) --source Documents/diagnostics.jsonl --destination .local/ios-diagnostics/diagnostics.jsonl
+
+ios-bench-results: ios-require-device
+	mkdir -p .local/ios-diagnostics
+	xcrun devicectl device copy from --device $(IOS_DEVICE) --domain-type appDataContainer --domain-identifier $(IOS_BUNDLE_ID) --source Documents/bench/results.json --destination .local/ios-diagnostics/bench-results.json

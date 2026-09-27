@@ -5,6 +5,7 @@ let package = Package(
     name: "Scrawl",
     platforms: [
         .macOS(.v14),
+        .iOS("18.0"),
     ],
     products: [
         .executable(name: "ScrawlApp", targets: ["ScrawlApp"]),

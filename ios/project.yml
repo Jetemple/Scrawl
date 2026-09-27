@@ -1,0 +1,97 @@
+name: ScrawlMobile
+options:
+  bundleIdPrefix: com.jetemple.scrawl
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 4RUT26EY4D
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    # Apple silicon only; FluidAudio's Parakeet path is arm64-only anyway.
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+packages:
+  Scrawl:
+    path: ..
+targets:
+  ScrawlMobile:
+    type: application
+    platform: iOS
+    sources:
+      - ScrawlMobile
+    dependencies:
+      - target: ScrawlKeyboard
+      - package: Scrawl
+        product: DictationBridge
+      - package: Scrawl
+        product: ParakeetProvider
+      - package: Scrawl
+        product: TranscriptionCore
+      - package: Scrawl
+        product: DictionaryStore
+      - package: Scrawl
+        product: TranscriptHistoryStore
+      - package: Scrawl
+        product: SpeechBench
+    info:
+      path: ScrawlMobile/Info.plist
+      properties:
+        CFBundleDisplayName: Scrawl
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: Scrawl records your voice only while you dictate, and transcribes it on this iPhone.
+        UIBackgroundModes:
+          - audio
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        CFBundleURLTypes:
+          - CFBundleURLName: com.jetemple.scrawl.mobile
+            CFBundleURLSchemes:
+              - scrawl
+    entitlements:
+      path: ScrawlMobile/ScrawlMobile.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.jetemple.scrawl
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile
+  ScrawlKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ScrawlKeyboard
+    dependencies:
+      - package: Scrawl
+        product: DictationBridge
+    info:
+      path: ScrawlKeyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Scrawl
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            RequestsOpenAccess: true
+            PrimaryLanguage: en-US
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+    entitlements:
+      path: ScrawlKeyboard/ScrawlKeyboard.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.jetemple.scrawl
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile.keyboard
+schemes:
+  ScrawlMobile:
+    build:
+      targets:
+        ScrawlMobile: all
+        ScrawlKeyboard: all
+    run:
+      config: Debug
