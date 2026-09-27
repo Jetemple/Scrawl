@@ -1,18 +1,29 @@
 import AVFoundation
 import DictationBridge
 import SwiftUI
+import TranscriptHistoryStore
 import UIKit
 
 @MainActor
 final class AppModel: ObservableObject {
+    enum ModelState: Equatable {
+        case missing
+        case downloading(Double?)
+        case ready
+        case failed(String)
+    }
+
     @Published private(set) var phase: DictationPhase = .idle
     @Published private(set) var hostMessage: String?
     @Published private(set) var selfTestStatus: String?
+    @Published private(set) var modelState: ModelState
+    @Published private(set) var history: [TranscriptRecord]
     @Published var errorMessage: String?
     @Published var justArmedFromKeyboard = false
 
     let engine: HotMicEngine
     let log: DiagnosticsLog
+    let transcription: TranscriptionService
     private let host: DictationHost
     private let store: SharedStateStore
     private let mailbox: ResultMailbox
@@ -24,6 +35,7 @@ final class AppModel: ObservableObject {
     init() {
         let log = DiagnosticsLog.shared
         let engine = HotMicEngine(log: log)
+        let transcription = TranscriptionService(log: log)
         let groupDirectory = BridgeConstants.appGroupDirectory()
         let directory = groupDirectory ?? URL.documentsDirectory.appendingPathComponent("bridge", isDirectory: true)
         let store = SharedStateStore(directory: directory)
@@ -31,12 +43,15 @@ final class AppModel: ObservableObject {
         let signals = DarwinNotifier()
         self.log = log
         self.engine = engine
+        self.transcription = transcription
         self.store = store
         self.mailbox = mailbox
         self.signals = signals
+        modelState = transcription.isModelReady ? .ready : .missing
+        history = transcription.history.records()
         host = DictationHost(
             engine: engine,
-            transcriber: CaptureOnlyTranscriber(),
+            transcriber: transcription,
             store: store,
             mailbox: mailbox,
             signals: signals
@@ -91,6 +106,11 @@ final class AppModel: ObservableObject {
             host.noteActivity()
             return
         }
+        guard transcription.isModelReady else {
+            errorMessage = "Download the speech model first."
+            log.record("armFailed", ["error": "modelNotDownloaded"])
+            return
+        }
         guard await AVAudioApplication.requestRecordPermission() else {
             errorMessage = HotMicError.permissionDenied.errorDescription
             log.record("armFailed", ["error": "permissionDenied"])
@@ -102,6 +122,12 @@ final class AppModel: ObservableObject {
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             log.record("armFailed", ["error": String(describing: error)])
+            return
+        }
+        Task {
+            let startedAt = Date()
+            await transcription.warmUp()
+            log.record("modelWarm", ["ms": Int(Date().timeIntervalSince(startedAt) * 1000)])
         }
     }
 
@@ -111,6 +137,31 @@ final class AppModel: ObservableObject {
 
     func noteActivity() {
         host.noteActivity()
+    }
+
+    func downloadModel() async {
+        if case .downloading = modelState { return }
+        guard modelState != .ready else { return }
+        modelState = .downloading(nil)
+        log.record("modelDownloadStarted")
+        do {
+            try await transcription.prepareModel { fraction in
+                Task { @MainActor [weak self] in
+                    guard let self, case .downloading = self.modelState else { return }
+                    self.modelState = .downloading(fraction)
+                }
+            }
+            if transcription.isModelReady {
+                modelState = .ready
+                log.record("modelReady")
+            } else {
+                modelState = .failed("The download finished but the model files are incomplete.")
+                log.record("modelDownloadFailed", ["error": "cacheIncomplete"])
+            }
+        } catch {
+            modelState = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            log.record("modelDownloadFailed", ["error": String(describing: error)])
+        }
     }
 
     func sceneDidChange(to scenePhase: ScenePhase) {
@@ -164,6 +215,9 @@ final class AppModel: ObservableObject {
         hostMessage = state.message
         if state.phase == .idle {
             justArmedFromKeyboard = false
+        }
+        if state.phase == .armed || state.phase == .idle {
+            history = transcription.history.records()
         }
         log.record("phase", [
             "phase": state.phase.rawValue,

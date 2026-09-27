@@ -5,7 +5,9 @@ struct ContentView: View {
         NavigationStack {
             List {
                 MicSection()
+                ModelSection()
                 SelfTestSection()
+                HistorySection()
                 SetupSection()
             }
             .navigationTitle("Scrawl")
