@@ -33,6 +33,7 @@ final class AppModel: ObservableObject {
     private var memoryObserver: NSObjectProtocol?
     private var terminationObservers: [NSObjectProtocol] = []
     private var armTask: Task<Void, Never>?
+    private var warmTask: Task<Void, Never>?
     private var started = false
 
     init() {
@@ -111,6 +112,14 @@ final class AppModel: ObservableObject {
             },
         ]
         log.record("launched")
+        // Preload the model in the background: a cold load takes ~20 s, and starting it
+        // at launch means it is usually done before the mic is armed. Skipped when the
+        // model was never downloaded.
+        if transcription.isModelReady {
+            Task {
+                await ensureWarm()
+            }
+        }
     }
 
     func handle(url: URL) {
@@ -158,7 +167,7 @@ final class AppModel: ObservableObject {
             // "Open Scrawl") until the model answers, so no dictation can queue
             // behind the load and hang on "Transcribing".
             let startedAt = Date()
-            await transcription.warmUp()
+            await ensureWarm()
             log.record("modelWarm", ["ms": Int(Date().timeIntervalSince(startedAt) * 1000)])
             // The mic may have been turned off while loading; don't resurrect it.
             guard engine.isArmed else { return }
@@ -171,6 +180,20 @@ final class AppModel: ObservableObject {
 
     func disarm() {
         host.disarm()
+    }
+
+    /// Warms the model, joining an in-flight warm instead of doubling it.
+    private func ensureWarm() async {
+        if let warmTask {
+            await warmTask.value
+            return
+        }
+        let task = Task {
+            await transcription.warmUp()
+        }
+        warmTask = task
+        await task.value
+        warmTask = nil
     }
 
     private func terminate() {
