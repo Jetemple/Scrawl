@@ -38,13 +38,47 @@ final class WritingStyleFormatterTests: XCTestCase {
         let sentence = "This is a sentence."
         let elevenSentences = Array(repeating: sentence, count: 11).joined(separator: " ")
         let result = WritingStyleFormatter.apply(style: .veryCasual, to: elevenSentences)
-        let expectedSentence = "This is a sentence"
-        let expected = Array(repeating: expectedSentence, count: 11).joined(separator: " ")
+        let expected = Array(repeating: sentence, count: 10).joined(separator: " ") + " This is a sentence"
         XCTAssertEqual(result, expected)
     }
 
-    func testCasualDropsEveryTerminalPeriodNotJustTheLast() {
+    func testCasualKeepsInteriorPeriodsAndDropsOnlyTheLast() {
         let result = WritingStyleFormatter.apply(style: .casual, to: "One. Two. Three.")
-        XCTAssertEqual(result, "One Two Three")
+        XCTAssertEqual(result, "One. Two. Three")
+    }
+
+    func testCasualKeepsInteriorBoundariesInRealDictation() {
+        let result = WritingStyleFormatter.apply(style: .casual, to: "This is a test. How's it going?")
+        XCTAssertEqual(result, "This is a test. How's it going?")
+    }
+
+    func testCasualDropsTrailingPeriodAfterANumber() {
+        let result = WritingStyleFormatter.apply(style: .casual, to: "Read chapter 5.")
+        XCTAssertEqual(result, "Read chapter 5")
+    }
+
+    func testCasualDropsTrailingPeriodBeforeTrailingWhitespace() {
+        let result = WritingStyleFormatter.apply(style: .casual, to: "Message. ")
+        XCTAssertEqual(result, "Message ")
+    }
+
+    func testVeryCasualDropsTrailingPeriodBeforeTrailingNewline() {
+        let result = WritingStyleFormatter.apply(style: .veryCasual, to: "Message.\n")
+        XCTAssertEqual(result, "Message\n")
+    }
+
+    func testCasualCapCountsQuestionsAndExclamations() {
+        let questions = Array(repeating: "Really?", count: 5).joined(separator: " ")
+        let exclamations = Array(repeating: "Great!", count: 5).joined(separator: " ")
+        let elevenSentences = questions + " " + exclamations + " Done."
+        let result = WritingStyleFormatter.apply(style: .casual, to: elevenSentences)
+        XCTAssertEqual(result, elevenSentences)
+    }
+
+    func testCasualCapCountsPeriodsAfterNumbers() {
+        let sentence = "Read chapter 5."
+        let elevenSentences = Array(repeating: sentence, count: 11).joined(separator: " ")
+        let result = WritingStyleFormatter.apply(style: .casual, to: elevenSentences)
+        XCTAssertEqual(result, elevenSentences)
     }
 }

@@ -29,7 +29,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Text("Casual and Very Casual drop periods so a dictation reads like a text. Casual only does this up to 10 sentences; Very Casual has no limit. Formal keeps every period.")
+                Text("Casual and Very Casual drop the final period so a dictation reads like a text. Casual only does this up to 10 sentences; Very Casual has no limit. Formal keeps every period.")
             }
             Section {
                 NavigationLink("Dictionary") {

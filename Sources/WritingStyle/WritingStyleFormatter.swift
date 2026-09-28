@@ -17,24 +17,44 @@ public enum WritingStyle: String, CaseIterable, Codable, Sendable {
 public enum WritingStyleFormatter {
     private static let casualSentenceLimit = 10
 
+    /// Casual-style formatting, mimicking Wispr Flow's messaging behavior: only the trailing
+    /// period goes, so interior sentence boundaries survive and the text still reads
+    /// grammatically. `?` and `!` are always kept, as are ellipses and decimal points.
+    /// Casual bails out past 10 sentences (a long passage keeps formal punctuation);
+    /// Very Casual applies the same single strip with no length limit.
     public static func apply(style: WritingStyle, to text: String) -> String {
         switch style {
         case .formal:
             return text
-        case .casual, .veryCasual:
-            let sentences = splitSentences(text)
-            if style == .casual, sentences.count > casualSentenceLimit {
+        case .casual:
+            if splitSentences(text).count > casualSentenceLimit {
                 return text
             }
-            return sentences.map(dropTerminalPeriod).joined()
+            return dropTrailingPeriod(text)
+        case .veryCasual:
+            return dropTrailingPeriod(text)
         }
     }
 
-    /// Splits on whitespace that follows a bare sentence-ending `.`, keeping the trailing
-    /// whitespace attached to the sentence in front of it so rejoining needs no extra spacing
-    /// logic. A `.` doesn't end a sentence when it's inside an ellipsis (`...`) or immediately
-    /// preceded by a digit (a decimal like `3.5`), since both would otherwise misfire as
-    /// sentence boundaries.
+    /// Drops one trailing bare `.`, preserving any trailing whitespace after it. A `...` ending
+    /// is left as-is, since stripping it would corrupt the punctuation entirely. No digit check
+    /// is needed: a decimal like `3.5` never ends the string with a bare `.`, while a
+    /// sentence-terminal period after a number (`Chapter 5.`) strips just like any other.
+    private static func dropTrailingPeriod(_ text: String) -> String {
+        var end = text.endIndex
+        while end > text.startIndex, text[text.index(before: end)].isWhitespace {
+            end = text.index(before: end)
+        }
+        guard end > text.startIndex, text[text.index(before: end)] == "." else { return text }
+        let dotIndex = text.index(before: end)
+        if dotIndex > text.startIndex, text[text.index(before: dotIndex)] == "." { return text }
+        return String(text[..<dotIndex]) + text[end...]
+    }
+
+    /// Splits on sentence boundaries to count sentences for Casual's length cap: a bare `.`
+    /// (not inside an ellipsis or a decimal like `3.5`), `?`, or `!` followed by
+    /// whitespace-or-end. Splitting exists only for counting now that formatting strips just
+    /// the trailing period, so over-splitting numbered items is harmless.
     private static func splitSentences(_ text: String) -> [Substring] {
         var sentences: [Substring] = []
         var start = text.startIndex
@@ -42,7 +62,15 @@ public enum WritingStyleFormatter {
         while index < text.endIndex {
             let char = text[index]
             let next = text.index(after: index)
-            if char == ".", isSentenceEndingPeriod(text, at: index) {
+            let isBoundary: Bool
+            if char == "." {
+                isBoundary = isSentenceEndingPeriod(text, at: index)
+            } else if char == "?" || char == "!" {
+                isBoundary = next == text.endIndex || text[next].isWhitespace
+            } else {
+                isBoundary = false
+            }
+            if isBoundary {
                 var boundary = next
                 while boundary < text.endIndex, text[boundary].isWhitespace {
                     boundary = text.index(after: boundary)
@@ -64,23 +92,10 @@ public enum WritingStyleFormatter {
         let next = text.index(after: index)
         let followedByWhitespaceOrEnd = next == text.endIndex || text[next].isWhitespace
         guard followedByWhitespaceOrEnd else { return false }
-        if index > text.startIndex {
-            let previous = text.index(before: index)
-            if text[previous].isNumber { return false }
-            if text[previous] == "." { return false }
-        }
+        if index > text.startIndex, text[text.index(before: index)] == "." { return false }
         if next < text.endIndex, text[next] == "." { return false }
+        if index > text.startIndex, text[text.index(before: index)].isNumber,
+           next < text.endIndex, text[next].isNumber { return false }
         return true
-    }
-
-    private static func dropTerminalPeriod(_ sentence: Substring) -> Substring {
-        var trimmed = sentence
-        var trailingWhitespace = Substring("")
-        while let last = trimmed.last, last.isWhitespace {
-            trailingWhitespace = trimmed.suffix(from: trimmed.index(before: trimmed.endIndex)) + trailingWhitespace
-            trimmed = trimmed.dropLast()
-        }
-        guard trimmed.hasSuffix("."), !trimmed.hasSuffix("...") else { return sentence }
-        return trimmed.dropLast() + trailingWhitespace
     }
 }
