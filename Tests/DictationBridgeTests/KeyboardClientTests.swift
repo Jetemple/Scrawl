@@ -315,6 +315,10 @@ final class KeyboardClientTests: XCTestCase {
         h.client.becameVisible()
 
         XCTAssertEqual(h.client.mode, .loading)
+        XCTAssertEqual(
+            h.client.statusText,
+            "Optimizing speech model. First launch after an update can take about 20 seconds."
+        )
         XCTAssertEqual(h.client.tapMic(), .none)
         XCTAssertEqual(h.client.statusText, "Recording starts when the model is ready.")
         XCTAssertEqual(h.signals.posted, [])

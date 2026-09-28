@@ -18,6 +18,8 @@ public final class KeyboardClient {
     /// Holds at or past this are treated as hold-to-talk: releasing stops the recording.
     public static let holdThreshold: TimeInterval = 0.4
     private static let armIntentKey = "armIntentAt"
+    private static let modelOptimizationMessage =
+        "Optimizing speech model. First launch after an update can take about 20 seconds."
 
     public private(set) var mode: KeyboardMode = .needsArm
     public private(set) var pendingRequestID: UUID?
@@ -58,7 +60,11 @@ public final class KeyboardClient {
     /// The status line: the latest notice, else the app's reason for turning the mic off.
     public var statusText: String? {
         if let notice { return notice }
-        return mode == .needsArm ? state.message : nil
+        return switch mode {
+        case .needsArm: state.message
+        case .loading: Self.modelOptimizationMessage
+        default: nil
+        }
     }
 
     /// Darwin notifications arrive on the main thread.
