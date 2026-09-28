@@ -28,8 +28,14 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                NavigationLink("Per-app styles") {
+                    AppStylesView()
+                }
+            } header: {
+                Text("Writing style")
             } footer: {
-                Text("Casual and Very Casual drop the final period so a dictation reads like a text. Casual only does this up to 10 sentences; Very Casual has no limit. Formal keeps every period.")
+                Text("The default for apps without their own style. Casual drops the final period on dictations up to 10 sentences. "
+                    + "Very Casual drops it at any length and lowercases everything. Formal leaves the text as spoken.")
             }
             Section {
                 NavigationLink("Dictionary") {
