@@ -1,12 +1,17 @@
+import DictationBridge
+import ObjectiveC
 import UIKit
 
 /// Looks up which app hosts this keyboard extension, so the arm URL can carry a breadcrumb back.
-/// No public API exposes this. On iOS 18 through 26.3 the working chain is `parent._hostPID`
-/// into `PKService`'s personalities table and out through libxpc's
-/// `xpc_connection_copy_bundle_id` (the same chain KeyboardHostBundleID's LegacyHostResolver
-/// uses). Every step is guarded to fail safe to `nil`. When nothing is found, `via` carries
-/// the failure stage per object (`no-pid`, `no-pkservice`, ...) so device diagnostics say
-/// exactly which link broke instead of just `none`.
+/// No public API exposes this. `controller.parent` is a `_UIViewServiceViewControllerOperator`,
+/// which carries `_hostBundleID` and `_hostPID` as plain ivars (not Objective-C properties), so
+/// `_hostBundleID` is read directly via KVC first and rejected when it contains a sentinel or
+/// otherwise invalid id. The `_hostPID` into `PKService`'s
+/// personalities table and out through libxpc's `xpc_connection_copy_bundle_id` (the same chain
+/// KeyboardHostBundleID's LegacyHostResolver uses) is the fallback for hosts that don't carry
+/// `_hostBundleID` directly. Every step is guarded to fail safe to `nil`. When nothing is found,
+/// `via` carries the failure stage per object (`no-pid`, `no-pkservice`, ...) so device
+/// diagnostics say exactly which link broke instead of just `none`.
 enum HostApp {
     struct Lookup {
         var bundleID: String?
@@ -38,13 +43,23 @@ enum HostApp {
         case failed(String)
     }
 
+    /// `responds(to:)` only sees Objective-C methods; `_hostBundleID`/`_hostPID` are plain
+    /// ivars with no accessor, so presence has to be checked via the runtime directly.
+    private static func hasIvar(_ object: NSObject, named name: String) -> Bool {
+        class_getInstanceVariable(type(of: object), name) != nil
+    }
+
     private static func resolveStage(from object: NSObject) -> Outcome {
-        let pidKey = NSSelectorFromString("_hostPID")
+        if hasIvar(object, named: "_hostBundleID"),
+           let bundleID = object.value(forKey: "_hostBundleID") as? String,
+           ArmLink.isReturnable(bundleID) {
+            return .found(bundleID)
+        }
         let serviceKey = NSSelectorFromString("defaultService")
         let personalitiesKey = NSSelectorFromString("personalities")
         let connectionKey = NSSelectorFromString("connection")
         let xpcConnectionKey = NSSelectorFromString("_xpcConnection")
-        guard object.responds(to: pidKey),
+        guard hasIvar(object, named: "_hostPID") || object.responds(to: NSSelectorFromString("_hostPID")),
               let pid = object.value(forKey: "_hostPID")
         else { return .failed("no-pid") }
         guard let serviceClass = NSClassFromString("PKService") as? NSObjectProtocol,
