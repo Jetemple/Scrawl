@@ -144,6 +144,7 @@ let package = Package(
             ],
             resources: [
                 .copy("Fixtures/clip5.wav"),
+                .copy("Fixtures/silence1.wav"),
             ]
         ),
         .testTarget(

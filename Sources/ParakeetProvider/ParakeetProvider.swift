@@ -22,6 +22,9 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
             // Parakeet v3 does not consume Scrawl's promptContext vocabulary biasing. Whisper keeps
             // that behavior when a whisper.cpp model is selected.
             let samples = try AudioConverter().resampleAudioFile(request.audioFileURL)
+            guard !AudioEnergyGate.isSilent(samples) else {
+                throw TranscriptionError.noSpeechDetected
+            }
             let text = try await session.transcribe(samples: samples) {
                 request.progressHandler?(
                     TranscriptionProgressEvent(
