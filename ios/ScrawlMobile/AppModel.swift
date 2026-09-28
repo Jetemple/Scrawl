@@ -405,6 +405,16 @@ final class AppModel: ObservableObject {
         refreshLists()
     }
 
+    func deleteHistory(ids: Set<UUID>) throws {
+        defer { history = transcription.history.records() }
+        try transcription.history.delete(ids: ids)
+    }
+
+    func clearHistory() throws {
+        defer { history = transcription.history.records() }
+        try transcription.history.clear()
+    }
+
     private func hostDidChange(_ state: BridgeState) {
         phase = state.phase
         hostMessage = state.message

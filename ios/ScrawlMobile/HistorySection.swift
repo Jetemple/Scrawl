@@ -10,7 +10,7 @@ struct HistorySection: View {
                 Text("Nothing dictated yet.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(model.history.prefix(20)) { record in
+            ForEach(model.history.prefix(5)) { record in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(record.text)
                     Text(record.createdAt.formatted(.relative(presentation: .named)))
@@ -21,6 +21,13 @@ struct HistorySection: View {
                     Button("Copy", systemImage: "doc.on.doc") {
                         UIPasteboard.general.string = record.text
                     }
+                }
+            }
+            if !model.history.isEmpty {
+                NavigationLink {
+                    HistoryView()
+                } label: {
+                    LabeledContent("All dictations", value: "\(model.history.count)")
                 }
             }
         }
