@@ -3,6 +3,7 @@ import DictationBridge
 import SwiftUI
 import TranscriptHistoryStore
 import UIKit
+import WritingStyle
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -16,6 +17,14 @@ final class AppModel: ObservableObject {
     static let idleChoices = [1, 3, 10, 30]
     private static let idleMinutesKey = "idleMinutes"
     private static let returnsToPreviousAppKey = "returnsToPreviousApp"
+    private static let writingStyleKey = "writingStyle"
+
+    @Published var writingStyle: WritingStyle {
+        didSet {
+            UserDefaults.standard.set(writingStyle.rawValue, forKey: Self.writingStyleKey)
+            transcription.writingStyle = writingStyle
+        }
+    }
 
     @Published var idleMinutes: Int {
         didSet {
@@ -81,6 +90,10 @@ final class AppModel: ObservableObject {
         let savedIdleMinutes = UserDefaults.standard.object(forKey: Self.idleMinutesKey) as? Int ?? 3
         idleMinutes = savedIdleMinutes
         returnsToPreviousApp = UserDefaults.standard.object(forKey: Self.returnsToPreviousAppKey) as? Bool ?? true
+        let savedWritingStyleRaw = UserDefaults.standard.string(forKey: Self.writingStyleKey)
+        let savedWritingStyle = savedWritingStyleRaw.flatMap(WritingStyle.init(rawValue:)) ?? .formal
+        writingStyle = savedWritingStyle
+        transcription.writingStyle = savedWritingStyle
         let clipsDirectory = URL.applicationSupportDirectory
             .appendingPathComponent("Scrawl", isDirectory: true)
             .appendingPathComponent("pending", isDirectory: true)
