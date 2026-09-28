@@ -115,6 +115,11 @@ targets:
         CFBundleDisplayName: Scrawl
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: ScrawlWidgets/ScrawlWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.jetemple.scrawl
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile.widgets

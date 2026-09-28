@@ -26,7 +26,21 @@ final class LiveActivityController {
         }
     }
 
-    func sync(_ snapshot: ActivitySnapshot) {
+    /// Clears the dedupe memory so the next `sync` pushes an update even when the snapshot is
+    /// unchanged. Display settings live in the App Group and are read by the widget at render
+    /// time, so a toggle change needs a push to reach the screen.
+    func invalidateDedupe() {
+        lastPushed = nil
+    }
+
+    func sync(_ snapshot: ActivitySnapshot, isEnabled: Bool) {
+        guard isEnabled else {
+            // A disable mid-arm must also clear the dedupe memory, or re-enabling would see an
+            // equal snapshot and never restart the activity.
+            lastPushed = nil
+            end()
+            return
+        }
         guard snapshot != lastPushed else { return }
         // Recorded even if the request below fails, so a refused start isn't retried every second.
         lastPushed = snapshot

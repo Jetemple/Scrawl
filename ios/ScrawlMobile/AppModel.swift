@@ -35,6 +35,33 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Live Activity master switch and element toggles. Stored in the App Group so the widget
+    /// extension reads what Settings writes; a change clears the dedupe memory so the next
+    /// push re-renders the activity.
+    @Published var liveActivityEnabled = LiveActivitySettings.isEnabled {
+        didSet {
+            LiveActivitySettings.setEnabled(liveActivityEnabled)
+            liveActivity.invalidateDedupe()
+            syncLiveActivity()
+        }
+    }
+
+    @Published var liveActivityCountdown = LiveActivitySettings.showsCountdown {
+        didSet {
+            LiveActivitySettings.setShowsCountdown(liveActivityCountdown)
+            liveActivity.invalidateDedupe()
+            syncLiveActivity()
+        }
+    }
+
+    @Published var liveActivitySnippet = LiveActivitySettings.showsSnippet {
+        didSet {
+            LiveActivitySettings.setShowsSnippet(liveActivitySnippet)
+            liveActivity.invalidateDedupe()
+            syncLiveActivity()
+        }
+    }
+
     @Published var returnsToPreviousApp: Bool {
         didSet {
             UserDefaults.standard.set(returnsToPreviousApp, forKey: Self.returnsToPreviousAppKey)
@@ -448,11 +475,14 @@ final class AppModel: ObservableObject {
     /// Called on every host change and every 1 s tick. The controller dedupes, so this only
     /// pushes when something visible moved (a new phase, a postponed idle deadline, new text).
     private func syncLiveActivity() {
-        liveActivity.sync(ActivitySnapshot(
-            state: host.state,
-            idleDeadline: host.idleDeadline,
-            lastText: history.first?.text
-        ))
+        liveActivity.sync(
+            ActivitySnapshot(
+                state: host.state,
+                idleDeadline: host.idleDeadline,
+                lastText: history.first?.text
+            ),
+            isEnabled: liveActivityEnabled
+        )
     }
 
     private func appStateName() -> String {

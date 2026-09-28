@@ -89,11 +89,18 @@ private struct PhaseGlyph: View {
 }
 
 /// Countdown to idle while armed, elapsed time while recording. The system ticks both, so
-/// the app never pushes a per-second update.
+/// the app never pushes a per-second update. Hidden entirely when the timers setting is off.
 private struct PhaseClock: View {
     let snapshot: ActivitySnapshot
 
     var body: some View {
+        if LiveActivitySettings.showsCountdown {
+            clock
+        }
+    }
+
+    @ViewBuilder
+    private var clock: some View {
         switch snapshot.phase {
         case .armed:
             if let deadline = snapshot.idleDeadline {
@@ -140,7 +147,7 @@ private struct ExpandedDetail: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if !isStale, let text = snapshot.lastText {
+            if !isStale, LiveActivitySettings.showsSnippet, let text = snapshot.lastText {
                 Text(text)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -188,7 +195,7 @@ private struct LockScreenBanner: View {
 
     @ViewBuilder
     private var subtitle: some View {
-        if !isStale, snapshot.phase == .armed, let deadline = snapshot.idleDeadline {
+        if !isStale, LiveActivitySettings.showsCountdown, snapshot.phase == .armed, let deadline = snapshot.idleDeadline {
             Text("Turns off in \(Text(timerInterval: min(Date.now, deadline)...deadline, countsDown: true, showsHours: false))")
                 .monospacedDigit()
         } else {

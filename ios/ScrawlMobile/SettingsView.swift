@@ -22,6 +22,17 @@ struct SettingsView: View {
                 Text("After arming the mic from the keyboard, return to what you were typing without tapping ◀ yourself.")
             }
             Section {
+                Toggle("Show mic status", isOn: $model.liveActivityEnabled)
+                if model.liveActivityEnabled {
+                    Toggle("Show timers", isOn: $model.liveActivityCountdown)
+                    Toggle("Show last dictation", isOn: $model.liveActivitySnippet)
+                }
+            } header: {
+                Text("Live Activity")
+            } footer: {
+                Text("The mic's status in the Dynamic Island and on the Lock Screen. Turning it off hides the activity; dictation keeps working.")
+            }
+            Section {
                 Picker("Writing style", selection: $model.writingStyle) {
                     ForEach(WritingStyle.allCases, id: \.self) { style in
                         Text(style.displayName).tag(style)
