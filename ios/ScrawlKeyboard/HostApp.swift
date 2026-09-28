@@ -4,7 +4,9 @@ import UIKit
 /// No public API exposes this. On iOS 18 through 26.3 the working chain is `parent._hostPID`
 /// into `PKService`'s personalities table and out through libxpc's
 /// `xpc_connection_copy_bundle_id` (the same chain KeyboardHostBundleID's LegacyHostResolver
-/// uses). Every step is guarded to fail safe to `nil`.
+/// uses). Every step is guarded to fail safe to `nil`. When nothing is found, `via` carries
+/// the failure stage per object (`no-pid`, `no-pkservice`, ...) so device diagnostics say
+/// exactly which link broke instead of just `none`.
 enum HostApp {
     struct Lookup {
         var bundleID: String?
@@ -15,49 +17,69 @@ enum HostApp {
 
     @MainActor
     static func lookUp(from controller: UIInputViewController) -> Lookup {
-        if let bundleID = resolve(from: controller) {
+        switch resolveStage(from: controller) {
+        case let .found(bundleID):
             return Lookup(bundleID: bundleID, via: "controller")
+        case let .failed(stage):
+            guard let parent = controller.parent else {
+                return Lookup(bundleID: nil, via: "controller-\(stage)-no-parent")
+            }
+            switch resolveStage(from: parent) {
+            case let .found(bundleID):
+                return Lookup(bundleID: bundleID, via: "parent")
+            case let .failed(parentStage):
+                return Lookup(bundleID: nil, via: "controller-\(stage)-parent-\(parentStage)")
+            }
         }
-        if let parent = controller.parent, let bundleID = resolve(from: parent) {
-            return Lookup(bundleID: bundleID, via: "parent")
-        }
-        return Lookup(bundleID: nil, via: "none")
     }
 
-    private static func resolve(from object: NSObject) -> String? {
+    private enum Outcome {
+        case found(String)
+        case failed(String)
+    }
+
+    private static func resolveStage(from object: NSObject) -> Outcome {
         let pidKey = NSSelectorFromString("_hostPID")
         let serviceKey = NSSelectorFromString("defaultService")
         let personalitiesKey = NSSelectorFromString("personalities")
         let connectionKey = NSSelectorFromString("connection")
         let xpcConnectionKey = NSSelectorFromString("_xpcConnection")
         guard object.responds(to: pidKey),
-              let pid = object.value(forKey: "_hostPID"),
-              let serviceClass = NSClassFromString("PKService") as? NSObjectProtocol,
+              let pid = object.value(forKey: "_hostPID")
+        else { return .failed("no-pid") }
+        guard let serviceClass = NSClassFromString("PKService") as? NSObjectProtocol,
               serviceClass.responds(to: serviceKey),
               let service = serviceClass.perform(serviceKey)?.takeUnretainedValue() as? NSObjectProtocol,
               service.responds(to: personalitiesKey),
-              let personalities = service.perform(personalitiesKey)?.takeUnretainedValue() as? NSDictionary,
-              let ownBundleID = Bundle.main.bundleIdentifier,
+              let personalities = service.perform(personalitiesKey)?.takeUnretainedValue() as? NSDictionary
+        else { return .failed("no-pkservice") }
+        guard let ownBundleID = Bundle.main.bundleIdentifier,
               let byPID = personalities.object(forKey: ownBundleID) as? NSDictionary,
-              let info = byPID.object(forKey: pid) as? NSObjectProtocol,
-              info.responds(to: connectionKey),
+              let info = byPID.object(forKey: pid) as? NSObjectProtocol
+        else { return .failed("no-entry") }
+        guard info.responds(to: connectionKey),
               let connection = info.perform(connectionKey)?.takeUnretainedValue() as? NSObjectProtocol,
               connection.responds(to: xpcConnectionKey),
               let xpcConnection = connection.perform(xpcConnectionKey)?.takeUnretainedValue()
-        else { return nil }
-        return bundleID(of: xpcConnection)
+        else { return .failed("no-connection") }
+        switch bundleID(of: xpcConnection) {
+        case let .found(bundleID):
+            return .found(bundleID)
+        case let .failed(stage):
+            return .failed(stage)
+        }
     }
 
     /// Asks libxpc for the bundle id behind an XPC connection. Resolved via dlopen/dlsym so
     /// there is no static link; nil at every step. The returned string is a copy, so it is freed.
-    private static func bundleID(of xpcConnection: AnyObject) -> String? {
-        guard let handle = dlopen("/usr/lib/libc.dylib", RTLD_NOW) else { return nil }
+    private static func bundleID(of xpcConnection: AnyObject) -> Outcome {
+        guard let handle = dlopen("/usr/lib/libc.dylib", RTLD_NOW) else { return .failed("no-libc") }
         defer { dlclose(handle) }
-        guard let sym = dlsym(handle, "xpc_connection_copy_bundle_id") else { return nil }
+        guard let sym = dlsym(handle, "xpc_connection_copy_bundle_id") else { return .failed("no-symbol") }
         let copyBundleID = unsafeBitCast(sym, to: CopyBundleIDFunction.self)
-        guard let cstr = copyBundleID(xpcConnection) else { return nil }
+        guard let cstr = copyBundleID(xpcConnection) else { return .failed("no-xpc-bid") }
         defer { free(UnsafeMutableRawPointer(mutating: cstr)) }
         let result = String(cString: cstr)
-        return result.isEmpty ? nil : result
+        return result.isEmpty ? .failed("empty-bid") : .found(result)
     }
 }
