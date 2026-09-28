@@ -331,6 +331,44 @@ final class DictationHostTests: XCTestCase {
         XCTAssertEqual(h.signals.posted.last, .resultReady)
     }
 
+    func testLoadingPublishesAndHoldsStartUntilTheModelIsReady() throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        XCTAssertEqual(h.host.state.phase, .loading)
+        XCTAssertEqual(h.store.readState().phase, .loading)
+        XCTAssertEqual(h.signals.posted.last, .stateChanged)
+
+        try h.issueRequest()
+        h.signals.fire(.startCapture)
+        XCTAssertEqual(h.engine.beginCount, 0, "a start during loading must not begin a capture")
+
+        h.host.engineDidArm()
+        h.signals.fire(.startCapture)
+        XCTAssertEqual(h.engine.beginCount, 1)
+        XCTAssertEqual(h.host.state.phase, .capturing)
+    }
+
+    func testLoadingKeepsTheHeartbeatAndNeverIdlesOut() {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+
+        h.clock.advance(200)
+        h.host.tick()
+
+        XCTAssertEqual(h.host.state.phase, .loading)
+        XCTAssertEqual(h.store.readState().heartbeat, h.clock.now)
+    }
+
+    func testDisarmWhileLoadingGoesIdleWithoutAResult() {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+
+        h.host.disarm(message: "The mic was turned off.")
+
+        XCTAssertEqual(h.host.state.phase, .idle)
+        XCTAssertEqual(h.engine.disarmCount, 1)
+    }
+
     func testNoteActivityPostponesIdleDisarm() {
         let h = makeHarness()
 

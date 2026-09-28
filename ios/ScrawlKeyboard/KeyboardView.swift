@@ -96,14 +96,14 @@ private struct MicButton: View {
         switch mode {
         case .ready: .accentColor
         case .capturing: .red
-        case .needsArm, .needsFullAccess, .transcribing: Color(uiColor: .systemGray3)
+        case .needsArm, .needsFullAccess, .loading, .transcribing: Color(uiColor: .systemGray3)
         }
     }
 
     @ViewBuilder
     private var icon: some View {
         switch mode {
-        case .transcribing:
+        case .transcribing, .loading:
             ProgressView()
                 .tint(.white)
         default:
@@ -117,7 +117,7 @@ private struct MicButton: View {
         switch mode {
         case .needsFullAccess: "exclamationmark.triangle.fill"
         case .needsArm: "mic.slash.fill"
-        case .ready, .transcribing: "mic.fill"
+        case .ready, .transcribing, .loading: "mic.fill"
         case .capturing: "stop.fill"
         }
     }
@@ -129,6 +129,8 @@ private struct MicButton: View {
             Text("Allow Full Access")
         case .needsArm:
             Text("Open Scrawl")
+        case .loading:
+            Text("Loading model…")
         case .ready:
             Text("Tap to dictate")
         case let .capturing(startedAt):
@@ -144,6 +146,7 @@ private struct MicButton: View {
         switch mode {
         case .needsFullAccess: "Allow Full Access"
         case .needsArm: "Open Scrawl to turn on the mic"
+        case .loading: "Loading the speech model"
         case .ready: "Start dictation"
         case .capturing: "Stop dictation"
         case .transcribing: "Transcribing"

@@ -1,7 +1,11 @@
 import Foundation
 
+/// The mic's lifecycle as the keyboard sees it. `loading` sits between `idle` and `armed`: the
+/// mic hardware is not yet claimed, but the speech model is warming (a cold load takes ~20 s),
+/// so a tap here should queue rather than either recording silently or bouncing to `needsArm`.
 public enum DictationPhase: String, Codable, Sendable {
     case idle
+    case loading
     case armed
     case capturing
     case transcribing

@@ -80,6 +80,14 @@ public final class DictationHost {
         publish(phase: .armed)
     }
 
+    /// The mic is on but the speech model is still loading (~20 s cold). `startCapture` ignores
+    /// requests until `engineDidArm()` publishes `.armed`; a tap that lands during this window is
+    /// the keyboard's job to queue (see `KeyboardClient.tapMic()`).
+    public func engineIsLoading() {
+        lastActivity = now()
+        publish(phase: .loading)
+    }
+
     public func noteActivity() {
         lastActivity = now()
     }

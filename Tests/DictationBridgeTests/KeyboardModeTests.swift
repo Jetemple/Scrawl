@@ -41,4 +41,12 @@ final class KeyboardModeTests: XCTestCase {
     func testTranscribing() {
         XCTAssertEqual(KeyboardMode.resolve(hasFullAccess: true, state: state(.transcribing), now: now), .transcribing)
     }
+
+    func testLoadingIsReadyToRecordOnceTheAppAnswers() {
+        XCTAssertEqual(KeyboardMode.resolve(hasFullAccess: true, state: state(.loading), now: now), .loading)
+    }
+
+    func testStaleLoadingNeedsArming() {
+        XCTAssertEqual(KeyboardMode.resolve(hasFullAccess: true, state: state(.loading, age: 6), now: now), .needsArm)
+    }
 }

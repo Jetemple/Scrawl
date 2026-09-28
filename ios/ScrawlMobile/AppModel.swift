@@ -34,6 +34,7 @@ final class AppModel: ObservableObject {
     private var terminationObservers: [NSObjectProtocol] = []
     private var armTask: Task<Void, Never>?
     private var warmTask: Task<Void, Never>?
+    private var armingFromKeyboard = false
     private var started = false
 
     init() {
@@ -126,9 +127,11 @@ final class AppModel: ObservableObject {
         start()
         guard url.scheme == BridgeConstants.urlScheme, url.host == BridgeConstants.armHost else { return }
         log.record("armRequested", ["source": "keyboard"])
+        armingFromKeyboard = true
         Task {
             await arm()
-            justArmedFromKeyboard = engine.isArmed
+            armingFromKeyboard = false
+            justArmedFromKeyboard = engine.isArmed && UIApplication.shared.applicationState == .active
         }
     }
 
@@ -163,9 +166,10 @@ final class AppModel: ObservableObject {
                 log.record("armFailed", ["error": String(describing: error)])
                 return
             }
-            // A cold model load takes ~20 s. The host stays idle (keyboard shows
-            // "Open Scrawl") until the model answers, so no dictation can queue
-            // behind the load and hang on "Transcribing".
+            host.engineIsLoading()
+            // A cold model load takes ~20 s. The host stays loading (keyboard queues the tap
+            // and shows "Loading model...") until the model answers, so no dictation can start
+            // before Parakeet is ready.
             let startedAt = Date()
             await ensureWarm()
             log.record("modelWarm", ["ms": Int(Date().timeIntervalSince(startedAt) * 1000)])
@@ -281,6 +285,9 @@ final class AppModel: ObservableObject {
         hostMessage = state.message
         if state.phase == .idle {
             justArmedFromKeyboard = false
+        }
+        if state.phase == .loading, armingFromKeyboard, UIApplication.shared.applicationState == .active {
+            justArmedFromKeyboard = true
         }
         if state.phase == .armed || state.phase == .idle {
             history = transcription.history.records()

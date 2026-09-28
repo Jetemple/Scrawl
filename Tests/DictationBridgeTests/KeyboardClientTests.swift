@@ -309,6 +309,50 @@ final class KeyboardClientTests: XCTestCase {
         XCTAssertEqual(h.signals.posted, [.startCapture])
     }
 
+    func testLoadingShowsWithoutOpeningTheApp() throws {
+        let h = try makeHarness()
+        try h.publish(.loading)
+        h.client.becameVisible()
+
+        XCTAssertEqual(h.client.mode, .loading)
+        XCTAssertEqual(h.client.tapMic(), .none)
+        XCTAssertEqual(h.client.statusText, "Recording starts when the model is ready.")
+        XCTAssertEqual(h.signals.posted, [])
+    }
+
+    func testATapWhileLoadingRecordsOnceArmed() throws {
+        let h = try makeHarness()
+        try h.publish(.loading)
+        h.client.becameVisible()
+        XCTAssertEqual(h.client.tapMic(), .none)
+
+        h.clock.advance(20)
+        try h.publish(.armed)
+        h.signals.fire(.stateChanged)
+
+        XCTAssertEqual(h.signals.posted, [.startCapture])
+        XCTAssertNil(h.client.statusText)
+    }
+
+    func testReturningDuringALoadStartsRecordingWhenReady() throws {
+        let h = try makeHarness()
+        h.client.becameVisible()
+        XCTAssertEqual(h.client.tapMic(), .openApp)
+        h.client.becameHidden()
+
+        h.clock.advance(2)
+        try h.publish(.loading)
+        h.client.becameVisible()
+        XCTAssertEqual(h.client.mode, .loading)
+        XCTAssertEqual(h.signals.posted, [])
+
+        h.clock.advance(20)
+        try h.publish(.armed)
+        h.signals.fire(.stateChanged)
+
+        XCTAssertEqual(h.signals.posted, [.startCapture])
+    }
+
     func testArmIntentExpires() throws {
         let h = try makeHarness()
         h.client.becameVisible()

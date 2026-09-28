@@ -7,9 +7,14 @@ struct MicSection: View {
     var body: some View {
         Section {
             if model.justArmedFromKeyboard {
-                Label("Mic is on. Tap ◀ in the top-left corner to go back.", systemImage: "arrow.uturn.backward")
-                    .font(.headline)
-                    .foregroundStyle(.tint)
+                Label(
+                    model.phase == .loading
+                        ? "Mic is on. Tap ◀ in the top-left corner to go back. Recording starts when the model is ready."
+                        : "Mic is on. Tap ◀ in the top-left corner to go back.",
+                    systemImage: "arrow.uturn.backward"
+                )
+                .font(.headline)
+                .foregroundStyle(.tint)
             }
             LabeledContent("Status", value: statusText)
             if let message = model.hostMessage {
@@ -41,6 +46,7 @@ struct MicSection: View {
     private var statusText: String {
         switch model.phase {
         case .idle: "Off"
+        case .loading: "On, loading model"
         case .armed: "On, ready"
         case .capturing: "Listening"
         case .transcribing: "Transcribing"

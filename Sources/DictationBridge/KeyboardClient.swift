@@ -99,6 +99,10 @@ public final class KeyboardClient {
             clearPending()
             defaults.set(now().timeIntervalSinceReferenceDate, forKey: Self.armIntentKey)
             return .openApp
+        case .loading:
+            defaults.set(now().timeIntervalSinceReferenceDate, forKey: Self.armIntentKey)
+            notice = "Recording starts when the model is ready."
+            return .none
         case .ready:
             // A second tap before the app answers still means stop: Darwin notifications arrive
             // in order, so the app starts and then stops.
@@ -164,6 +168,7 @@ public final class KeyboardClient {
         }
         guard isVisible, mode == .ready, pendingRequestID == nil else { return }
         defaults.removeObject(forKey: Self.armIntentKey)
+        notice = nil
         beginCapture()
     }
 
