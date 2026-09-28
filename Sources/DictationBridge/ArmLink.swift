@@ -7,13 +7,16 @@ public enum ArmLink {
     private static let returnToKey = "returnTo"
     private static let viaKey = "via"
 
+    /// `via` is always attached (it is the keyboard's diagnostic report, including failure
+    /// stages like `controller-no-pid-parent-no-pkservice`); `returnTo` only when it holds a
+    /// returnable bundle id, since the app hands that id to a private API.
     public static func url(returnTo bundleID: String?, via: String) -> URL {
-        guard let bundleID, isReturnable(bundleID) else { return BridgeConstants.armURL }
         var components = URLComponents(url: BridgeConstants.armURL, resolvingAgainstBaseURL: false)
-        components?.queryItems = [
-            URLQueryItem(name: returnToKey, value: bundleID),
-            URLQueryItem(name: viaKey, value: via),
-        ]
+        var items = [URLQueryItem(name: viaKey, value: via)]
+        if let bundleID, isReturnable(bundleID) {
+            items.insert(URLQueryItem(name: returnToKey, value: bundleID), at: 0)
+        }
+        components?.queryItems = items
         return components?.url ?? BridgeConstants.armURL
     }
 

@@ -7,13 +7,25 @@ final class ArmLinkTests: XCTestCase {
         XCTAssertEqual(url.absoluteString, "scrawl://arm?returnTo=com.apple.mobilenotes&via=controller")
     }
 
-    func testNilBundleIDFallsBackToTheBareArmURL() {
-        XCTAssertEqual(ArmLink.url(returnTo: nil, via: "none"), BridgeConstants.armURL)
+    func testNilBundleIDFallsBackToViaOnly() {
+        let url = ArmLink.url(returnTo: nil, via: "none")
+        XCTAssertEqual(url.absoluteString, "scrawl://arm?via=none")
+        XCTAssertTrue(ArmLink.isArm(url))
+        XCTAssertNil(ArmLink.returnBundleID(in: url))
+        XCTAssertEqual(ArmLink.via(in: url), "none")
+    }
+
+    func testFailureStagesSurviveWithoutAReturnableID() {
+        let url = ArmLink.url(returnTo: nil, via: "controller-no-pid-parent-no-pkservice")
+        XCTAssertTrue(ArmLink.isArm(url))
+        XCTAssertNil(ArmLink.returnBundleID(in: url))
+        XCTAssertEqual(ArmLink.via(in: url), "controller-no-pid-parent-no-pkservice")
     }
 
     func testScrawlsOwnIDIsNeverReturnable() {
         let url = ArmLink.url(returnTo: "com.jetemple.scrawl.mobile", via: "controller")
-        XCTAssertEqual(url, BridgeConstants.armURL)
+        XCTAssertEqual(url.absoluteString, "scrawl://arm?via=controller")
+        XCTAssertNil(ArmLink.returnBundleID(in: url))
     }
 
     func testRoundTrip() {
