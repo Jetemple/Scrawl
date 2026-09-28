@@ -1,4 +1,5 @@
 import SwiftUI
+import WritingStyle
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
@@ -18,6 +19,16 @@ struct SettingsView: View {
                 Toggle("Go back automatically", isOn: $model.returnsToPreviousApp)
             } footer: {
                 Text("After arming the mic from the keyboard, return to what you were typing without tapping ◀ yourself.")
+            }
+            Section {
+                Picker("Writing style", selection: $model.writingStyle) {
+                    ForEach(WritingStyle.allCases, id: \.self) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Casual and Very Casual drop periods so a dictation reads like a text. Casual only does this up to 10 sentences; Very Casual has no limit. Formal keeps every period.")
             }
         }
         .navigationTitle("Settings")
