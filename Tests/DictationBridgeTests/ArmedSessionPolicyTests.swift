@@ -32,4 +32,19 @@ final class ArmedSessionPolicyTests: XCTestCase {
         XCTAssertFalse(policy.shouldForceStop(phase: .armed, captureStartedAt: start, now: late))
         XCTAssertFalse(policy.shouldForceStop(phase: .capturing, captureStartedAt: nil, now: late))
     }
+
+    func testIdleTimeoutTextForOneMinute() {
+        let policy = ArmedSessionPolicy(idleTimeout: 60)
+        XCTAssertEqual(policy.idleTimeoutText, "1 minute")
+    }
+
+    func testIdleTimeoutTextForWholeMinutes() {
+        let policy = ArmedSessionPolicy(idleTimeout: 180)
+        XCTAssertEqual(policy.idleTimeoutText, "3 minutes")
+    }
+
+    func testIdleTimeoutTextForSecondsUnderAMinute() {
+        let policy = ArmedSessionPolicy(idleTimeout: 90)
+        XCTAssertEqual(policy.idleTimeoutText, "90 seconds")
+    }
 }

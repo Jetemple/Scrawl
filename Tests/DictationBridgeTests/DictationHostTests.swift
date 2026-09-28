@@ -454,6 +454,16 @@ final class DictationHostTests: XCTestCase {
         XCTAssertEqual(h.host.unfinishedClips().count, 0, "still recording, not unfinished yet")
     }
 
+    func testTickUsesTheCurrentPolicysWording() {
+        let h = makeHarness()
+        h.host.policy = ArmedSessionPolicy(idleTimeout: 60, maxCaptureDuration: h.host.policy.maxCaptureDuration)
+
+        h.clock.advance(60)
+        h.host.tick()
+
+        XCTAssertEqual(h.host.state.message, "Mic turned off after 1 minute idle.")
+    }
+
     func testNoteActivityPostponesIdleDisarm() {
         let h = makeHarness()
 

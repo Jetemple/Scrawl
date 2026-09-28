@@ -39,8 +39,14 @@ struct MicSection: View {
         } header: {
             Text("Mic")
         } footer: {
-            Text("While the mic is on, iOS shows an orange dot. Your words are kept until they become text, you delete them, or 7 days pass. The mic turns itself off after 3 minutes without dictation.")
+            Text(footerText)
         }
+    }
+
+    private var footerText: String {
+        let idle = model.idleMinutes == 1 ? "1 minute" : "\(model.idleMinutes) minutes"
+        return "While the mic is on, iOS shows an orange dot. Your words are kept until they become text, "
+            + "you delete them, or 7 days pass. The mic turns itself off after \(idle) without dictation."
     }
 
     private var statusText: String {

@@ -60,7 +60,7 @@ public final class DictationHost {
     private let store: SharedStateStore
     private let mailbox: ResultMailbox
     private let signals: BridgeSignaling
-    private let policy: ArmedSessionPolicy
+    public var policy: ArmedSessionPolicy
     private let now: () -> Date
     private var lastActivity: Date
 
@@ -180,7 +180,7 @@ public final class DictationHost {
         if policy.shouldForceStop(phase: state.phase, captureStartedAt: state.captureStartedAt, now: current) {
             requestStop()
         } else if policy.shouldDisarm(phase: state.phase, lastActivity: lastActivity, now: current) {
-            disarm(message: "Mic turned off after \(Int(policy.idleTimeout / 60)) minutes idle.")
+            disarm(message: "Mic turned off after \(policy.idleTimeoutText) idle.")
         } else if state.phase != .idle {
             state.heartbeat = current
             try? store.writeState(state)

@@ -19,6 +19,15 @@ struct ContentView: View {
                 SetupSection()
             }
             .navigationTitle("Scrawl")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                }
+            }
         }
     }
 }

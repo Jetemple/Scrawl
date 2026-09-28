@@ -13,6 +13,24 @@ final class AppModel: ObservableObject {
         case failed(String)
     }
 
+    static let idleChoices = [1, 3, 10, 30]
+    private static let idleMinutesKey = "idleMinutes"
+    private static let returnsToPreviousAppKey = "returnsToPreviousApp"
+
+    @Published var idleMinutes: Int {
+        didSet {
+            UserDefaults.standard.set(idleMinutes, forKey: Self.idleMinutesKey)
+            host.policy = ArmedSessionPolicy(idleTimeout: TimeInterval(idleMinutes * 60), maxCaptureDuration: host.policy.maxCaptureDuration)
+            host.noteActivity()
+        }
+    }
+
+    @Published var returnsToPreviousApp: Bool {
+        didSet {
+            UserDefaults.standard.set(returnsToPreviousApp, forKey: Self.returnsToPreviousAppKey)
+        }
+    }
+
     @Published private(set) var phase: DictationPhase = .idle
     @Published private(set) var hostMessage: String?
     @Published private(set) var selfTestStatus: String?
@@ -60,6 +78,9 @@ final class AppModel: ObservableObject {
         self.signals = signals
         modelState = transcription.isModelReady ? .ready : .missing
         history = transcription.history.records()
+        let savedIdleMinutes = UserDefaults.standard.object(forKey: Self.idleMinutesKey) as? Int ?? 3
+        idleMinutes = savedIdleMinutes
+        returnsToPreviousApp = UserDefaults.standard.object(forKey: Self.returnsToPreviousAppKey) as? Bool ?? true
         let clipsDirectory = URL.applicationSupportDirectory
             .appendingPathComponent("Scrawl", isDirectory: true)
             .appendingPathComponent("pending", isDirectory: true)
@@ -70,7 +91,8 @@ final class AppModel: ObservableObject {
             clips: clips,
             store: store,
             mailbox: mailbox,
-            signals: signals
+            signals: signals,
+            policy: ArmedSessionPolicy(idleTimeout: TimeInterval(savedIdleMinutes * 60))
         )
         if groupDirectory == nil {
             errorMessage = "The App Group is missing, so the keyboard can't reach the app. Check signing."
@@ -162,6 +184,10 @@ final class AppModel: ObservableObject {
     func returnToKeyboardApp() {
         guard returnPending, engine.isArmed else { return }
         returnPending = false
+        guard returnsToPreviousApp else {
+            returnTo = nil
+            return
+        }
         if let route = AppSwitcher.returnToPreviousApp(fallbackBundleID: returnTo) {
             log.record("returned", ["route": route.rawValue])
         } else {

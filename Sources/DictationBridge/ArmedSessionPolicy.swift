@@ -11,6 +11,15 @@ public struct ArmedSessionPolicy: Equatable, Sendable {
         self.maxCaptureDuration = maxCaptureDuration
     }
 
+    /// A human phrase for `idleTimeout`: "90 seconds" below a minute, otherwise "N minute(s)".
+    public var idleTimeoutText: String {
+        guard idleTimeout >= 60, idleTimeout.truncatingRemainder(dividingBy: 60) == 0 else {
+            return "\(Int(idleTimeout)) seconds"
+        }
+        let minutes = Int(idleTimeout / 60)
+        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+
     public func shouldDisarm(phase: DictationPhase, lastActivity: Date, now: Date) -> Bool {
         phase == .armed && now.timeIntervalSince(lastActivity) >= idleTimeout
     }
