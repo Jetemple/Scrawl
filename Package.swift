@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "RecordingOverlay", targets: ["RecordingOverlay"]),
         .library(name: "DictationBridge", targets: ["DictationBridge"]),
         .library(name: "SpeechBench", targets: ["SpeechBench"]),
+        .library(name: "WritingStyle", targets: ["WritingStyle"]),
     ],
     dependencies: [
         .package(
@@ -92,6 +93,7 @@ let package = Package(
         .target(name: "RecordingOverlay"),
         .target(name: "DictationBridge"),
         .target(name: "SpeechBench"),
+        .target(name: "WritingStyle"),
         .testTarget(
             name: "AppUITests",
             dependencies: [
@@ -176,6 +178,12 @@ let package = Package(
             name: "SpeechBenchTests",
             dependencies: [
                 "SpeechBench",
+            ]
+        ),
+        .testTarget(
+            name: "WritingStyleTests",
+            dependencies: [
+                "WritingStyle",
             ]
         ),
     ]
