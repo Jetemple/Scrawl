@@ -30,6 +30,7 @@ final class AppModel: ObservableObject {
     private let signals: DarwinNotifier
     private var timer: Timer?
     private var memoryObserver: NSObjectProtocol?
+    private var terminationObservers: [NSObjectProtocol] = []
     private var started = false
 
     init() {
@@ -87,6 +88,26 @@ final class AppModel: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.log.record("memoryWarning") }
         }
+        // Best-effort clean-exit marker. Neither fires when a suspended app is SIGKilled,
+        // so a missing marker says nothing — but when one fires, the next launch skips
+        // `diedWhileArmed`. Writing idle is truthful here: the scene going away tears down
+        // this model and its mic engine with it.
+        terminationObservers = [
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.terminate() }
+            },
+            NotificationCenter.default.addObserver(
+                forName: UIScene.didDisconnectNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.terminate() }
+            },
+        ]
         log.record("launched")
     }
 
@@ -133,6 +154,11 @@ final class AppModel: ObservableObject {
 
     func disarm() {
         host.disarm()
+    }
+
+    private func terminate() {
+        log.record("terminated")
+        try? store.writeState(.idle)
     }
 
     func noteActivity() {
