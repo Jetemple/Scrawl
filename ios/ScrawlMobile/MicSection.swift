@@ -20,7 +20,9 @@ struct MicSection: View {
                 Text(error)
                     .foregroundStyle(.red)
             }
-            if model.phase == .idle {
+            if model.isArming {
+                ProgressView("Loading model…")
+            } else if model.phase == .idle {
                 Button("Turn on mic") {
                     Task { await model.arm() }
                 }

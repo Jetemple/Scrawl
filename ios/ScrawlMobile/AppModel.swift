@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var history: [TranscriptRecord]
     @Published var errorMessage: String?
     @Published var justArmedFromKeyboard = false
+    @Published private(set) var isArming = false
 
     let engine: HotMicEngine
     let log: DiagnosticsLog
@@ -31,6 +32,7 @@ final class AppModel: ObservableObject {
     private var timer: Timer?
     private var memoryObserver: NSObjectProtocol?
     private var terminationObservers: [NSObjectProtocol] = []
+    private var armTask: Task<Void, Never>?
     private var started = false
 
     init() {
@@ -122,6 +124,11 @@ final class AppModel: ObservableObject {
     }
 
     func arm() async {
+        // A second tap while loading joins the in-flight arming instead of doubling it.
+        if let armTask {
+            await armTask.value
+            return
+        }
         errorMessage = nil
         guard !engine.isArmed else {
             host.noteActivity()
@@ -137,19 +144,29 @@ final class AppModel: ObservableObject {
             log.record("armFailed", ["error": "permissionDenied"])
             return
         }
-        do {
-            try engine.arm()
-            host.engineDidArm()
-        } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            log.record("armFailed", ["error": String(describing: error)])
-            return
-        }
-        Task {
+        isArming = true
+        defer { isArming = false }
+        let task = Task {
+            do {
+                try engine.arm()
+            } catch {
+                errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                log.record("armFailed", ["error": String(describing: error)])
+                return
+            }
+            // A cold model load takes ~20 s. The host stays idle (keyboard shows
+            // "Open Scrawl") until the model answers, so no dictation can queue
+            // behind the load and hang on "Transcribing".
             let startedAt = Date()
             await transcription.warmUp()
             log.record("modelWarm", ["ms": Int(Date().timeIntervalSince(startedAt) * 1000)])
+            // The mic may have been turned off while loading; don't resurrect it.
+            guard engine.isArmed else { return }
+            host.engineDidArm()
         }
+        armTask = task
+        await task.value
+        armTask = nil
     }
 
     func disarm() {
