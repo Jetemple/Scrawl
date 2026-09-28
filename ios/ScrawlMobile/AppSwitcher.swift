@@ -1,3 +1,4 @@
+import DictationBridge
 import UIKit
 
 /// Bounces back to whichever app was in front before Scrawl was opened to arm the mic. Two
@@ -24,7 +25,7 @@ enum AppSwitcher {
         if breadcrumbBundleID() != nil, sendBreadcrumb() {
             return .breadcrumb
         }
-        if let fallbackBundleID, openViaWorkspace(fallbackBundleID) {
+        if let fallbackBundleID, ArmLink.isReturnable(fallbackBundleID), openViaWorkspace(fallbackBundleID) {
             return .workspace
         }
         return nil

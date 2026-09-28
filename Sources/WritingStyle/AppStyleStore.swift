@@ -6,6 +6,8 @@ import Foundation
 public final class AppStyleStore: @unchecked Sendable {
     private static let defaultKey = "writingStyle.default"
     private static let overridesKey = "writingStyle.perApp"
+    private static let overridePrefix = "writingStyle.perApp."
+    private static let removedOverride = "__removed__"
     private static let seededKey = "writingStyle.seeded"
 
     private let defaults: UserDefaults
@@ -21,7 +23,18 @@ public final class AppStyleStore: @unchecked Sendable {
     }
 
     public func overrides() -> [String: WritingStyle] {
-        rawOverrides().compactMapValues(WritingStyle.init(rawValue:))
+        var result = (defaults.dictionary(forKey: Self.overridesKey) as? [String: String] ?? [:])
+            .compactMapValues(WritingStyle.init(rawValue:))
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(Self.overridePrefix) {
+            let bundleID = String(key.dropFirst(Self.overridePrefix.count))
+            guard !bundleID.isEmpty, let rawValue = value as? String else { continue }
+            if rawValue == Self.removedOverride {
+                result.removeValue(forKey: bundleID)
+            } else if let style = WritingStyle(rawValue: rawValue) {
+                result[bundleID] = style
+            }
+        }
+        return result
     }
 
     /// The app's own style if it has one, else the default. Nil means the keyboard couldn't
@@ -33,9 +46,8 @@ public final class AppStyleStore: @unchecked Sendable {
 
     /// Nil removes the app's override so it follows the default again.
     public func setStyle(_ style: WritingStyle?, for bundleID: String) {
-        var raw = rawOverrides()
-        raw[bundleID] = style?.rawValue
-        defaults.set(raw, forKey: Self.overridesKey)
+        // One key per app avoids cross-process read-modify-write races between the app and keyboard.
+        defaults.set(style?.rawValue ?? Self.removedOverride, forKey: Self.overridePrefix + bundleID)
     }
 
     /// One-time starter overrides: texts read casual, mail and notes read formal. A seed equal
@@ -64,10 +76,6 @@ public final class AppStyleStore: @unchecked Sendable {
               let style = WritingStyle(rawValue: rawValue)
         else { return }
         defaultStyle = style
-    }
-
-    private func rawOverrides() -> [String: String] {
-        defaults.dictionary(forKey: Self.overridesKey) as? [String: String] ?? [:]
     }
 }
 

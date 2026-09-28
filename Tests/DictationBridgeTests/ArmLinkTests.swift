@@ -40,6 +40,18 @@ final class ArmLinkTests: XCTestCase {
         XCTAssertFalse(ArmLink.isArm(URL(string: "https://arm")!))
     }
 
+    func testReturnBundleIDRejectsUntrustedMalformedValues() {
+        let url = URL(string: "scrawl://arm?returnTo=has%20a%20space.app")!
+
+        XCTAssertNil(ArmLink.returnBundleID(in: url))
+    }
+
+    func testReturnBundleIDRejectsScrawlsOwnIDsFromExternalURLs() {
+        let url = URL(string: "scrawl://arm?returnTo=com.jetemple.scrawl.attacker")!
+
+        XCTAssertNil(ArmLink.returnBundleID(in: url))
+    }
+
     func testRejectsMalformedIDs() {
         XCTAssertFalse(ArmLink.isReturnable("nodothere"))
         XCTAssertFalse(ArmLink.isReturnable("has a space.app"))

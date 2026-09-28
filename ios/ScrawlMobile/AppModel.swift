@@ -96,6 +96,7 @@ final class AppModel: ObservableObject {
     private var timer: Timer?
     private var memoryObserver: NSObjectProtocol?
     private var terminationObservers: [NSObjectProtocol] = []
+    private var armAttemptGeneration = ArmAttemptGeneration()
     private var armTask: Task<Void, Never>?
     private var warmTask: Task<Void, Never>?
     private var armingFromKeyboard = false
@@ -178,10 +179,8 @@ final class AppModel: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.log.record("memoryWarning") }
         }
-        // Best-effort clean-exit marker. Neither fires when a suspended app is SIGKilled,
-        // so a missing marker says nothing — but when one fires, the next launch skips
-        // `diedWhileArmed`. Writing idle is truthful here: the scene going away tears down
-        // this model and its mic engine with it.
+        // Clean-exit notifications do not fire when a suspended app is SIGKilled. When one does
+        // fire, `terminate()` explicitly stops the engine and publishes an idle state.
         terminationObservers = [
             NotificationCenter.default.addObserver(
                 forName: UIApplication.willTerminateNotification,
@@ -222,8 +221,10 @@ final class AppModel: ObservableObject {
             "breadcrumb": AppSwitcher.breadcrumbBundleID() ?? "none",
         ])
         armingFromKeyboard = true
+        let attempt = armAttemptGeneration.current
         Task {
             await arm()
+            guard armAttemptGeneration.isCurrent(attempt) else { return }
             armingFromKeyboard = false
             returnPending = false
             justArmedFromKeyboard = engine.isArmed && UIApplication.shared.applicationState == .active
@@ -249,10 +250,12 @@ final class AppModel: ObservableObject {
     }
 
     func arm() async {
+        let attempt = armAttemptGeneration.current
         // A second tap while loading joins the in-flight arming instead of doubling it.
         if let armTask {
             // The system breadcrumb may need a moment after the app opens before it is valid.
             try? await Task.sleep(for: .milliseconds(300))
+            guard armAttemptGeneration.isCurrent(attempt) else { return }
             returnToKeyboardApp()
             await armTask.value
             return
@@ -262,6 +265,7 @@ final class AppModel: ObservableObject {
             host.noteActivity()
             // The system breadcrumb may need a moment after the app opens before it is valid.
             try? await Task.sleep(for: .milliseconds(300))
+            guard armAttemptGeneration.isCurrent(attempt) else { return }
             returnToKeyboardApp()
             return
         }
@@ -270,14 +274,21 @@ final class AppModel: ObservableObject {
             log.record("armFailed", ["error": "modelNotDownloaded"])
             return
         }
-        guard await AVAudioApplication.requestRecordPermission() else {
+        let hasPermission = await AVAudioApplication.requestRecordPermission()
+        guard armAttemptGeneration.isCurrent(attempt) else { return }
+        guard hasPermission else {
             errorMessage = HotMicError.permissionDenied.errorDescription
             log.record("armFailed", ["error": "permissionDenied"])
             return
         }
         isArming = true
-        defer { isArming = false }
+        defer {
+            if armAttemptGeneration.isCurrent(attempt) {
+                isArming = false
+            }
+        }
         let task = Task {
+            guard armAttemptGeneration.isCurrent(attempt), !Task.isCancelled else { return }
             do {
                 try engine.arm()
             } catch {
@@ -288,20 +299,22 @@ final class AppModel: ObservableObject {
             host.engineIsLoading()
             // The system breadcrumb may need a moment after the app opens before it is valid.
             try? await Task.sleep(for: .milliseconds(300))
+            guard armAttemptGeneration.isCurrent(attempt), !Task.isCancelled else { return }
             returnToKeyboardApp()
             // A cold model load takes ~20 s. The host stays loading (keyboard queues the tap
             // and shows "Loading model...") until the model answers, so no dictation can start
             // before Parakeet is ready.
             let startedAt = Date()
             await ensureWarm()
+            guard armAttemptGeneration.isCurrent(attempt), engine.isArmed else { return }
             log.record("modelWarm", ["ms": Int(Date().timeIntervalSince(startedAt) * 1000)])
-            // The mic may have been turned off while loading; don't resurrect it.
-            guard engine.isArmed else { return }
             host.engineDidArm()
         }
         armTask = task
         await task.value
-        armTask = nil
+        if armAttemptGeneration.isCurrent(attempt) {
+            armTask = nil
+        }
     }
 
     func disarm() {
@@ -324,8 +337,10 @@ final class AppModel: ObservableObject {
 
     private func terminate() {
         log.record("terminated")
+        invalidateArmAttempts()
         liveActivity.endBeforeExit()
-        try? store.writeState(.idle)
+        // A scene can disconnect while the process remains alive; never rely on deinit to stop audio.
+        host.disarm()
     }
 
     func noteActivity() {
@@ -454,6 +469,7 @@ final class AppModel: ObservableObject {
         hostMessage = state.message
         if state.phase == .idle {
             justArmedFromKeyboard = false
+            invalidateArmAttempts()
         }
         if state.phase == .loading, armingFromKeyboard, UIApplication.shared.applicationState == .active {
             justArmedFromKeyboard = true
@@ -470,6 +486,17 @@ final class AppModel: ObservableObject {
             "battery": Double(UIDevice.current.batteryLevel),
         ])
         syncLiveActivity()
+    }
+
+    private func invalidateArmAttempts() {
+        armAttemptGeneration.invalidate()
+        armingFromKeyboard = false
+        returnPending = false
+        returnTo = nil
+        justArmedFromKeyboard = false
+        isArming = false
+        armTask?.cancel()
+        armTask = nil
     }
 
     /// Called on every host change and every 1 s tick. The controller dedupes, so this only

@@ -41,6 +41,38 @@ final class ActivitySnapshotTests: XCTestCase {
         XCTAssertEqual(first, second)
     }
 
+    func testLoadingAndTranscribingBecomeStaleAfterBoundedPhaseDurations() {
+        let loading = ActivitySnapshot(phase: .loading)
+        let transcribing = ActivitySnapshot(phase: .transcribing)
+
+        XCTAssertEqual(loading.staleDate(phaseStartedAt: now), now.addingTimeInterval(120))
+        XCTAssertEqual(transcribing.staleDate(phaseStartedAt: now), now.addingTimeInterval(600))
+        XCTAssertNil(ActivitySnapshot(phase: .idle).staleDate(phaseStartedAt: now))
+    }
+
+    func testPhaseClockDoesNotMoveOnHeartbeatAndResetsOnTransition() {
+        var clock = ActivityPhaseClock()
+
+        XCTAssertEqual(clock.startDate(for: .loading, at: now), now)
+        XCTAssertEqual(clock.startDate(for: .loading, at: now.addingTimeInterval(1)), now)
+        XCTAssertEqual(clock.startDate(for: .transcribing, at: now.addingTimeInterval(2)), now.addingTimeInterval(2))
+    }
+
+    func testDeliveryGateDedupesSuccessAndRetriesFailureAfterBackoff() {
+        var gate = ActivityDeliveryGate()
+        let snapshot = ActivitySnapshot(phase: .loading)
+        gate.markPushed(snapshot)
+
+        XCTAssertFalse(gate.shouldPush(snapshot, at: now))
+
+        let failed = ActivitySnapshot(phase: .transcribing)
+        gate.markFailed(failed, at: now)
+
+        XCTAssertFalse(gate.shouldPush(failed, at: now.addingTimeInterval(29)))
+        XCTAssertTrue(gate.shouldPush(failed, at: now.addingTimeInterval(30)))
+        XCTAssertTrue(gate.shouldPush(ActivitySnapshot(phase: .armed), at: now))
+    }
+
     func testLastTextIsTrimmedAndCapped() {
         let state = BridgeState(phase: .armed, heartbeat: now)
 

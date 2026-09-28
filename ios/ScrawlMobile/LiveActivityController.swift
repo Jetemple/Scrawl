@@ -9,7 +9,8 @@ import Foundation
 final class LiveActivityController {
     private let log: DiagnosticsLog
     private var activity: Activity<ScrawlActivityAttributes>?
-    private var lastPushed: ActivitySnapshot?
+    private var delivery = ActivityDeliveryGate()
+    private var phaseClock = ActivityPhaseClock()
 
     init(log: DiagnosticsLog) {
         self.log = log
@@ -30,37 +31,42 @@ final class LiveActivityController {
     /// unchanged. Display settings live in the App Group and are read by the widget at render
     /// time, so a toggle change needs a push to reach the screen.
     func invalidateDedupe() {
-        lastPushed = nil
+        delivery.invalidate()
     }
 
     func sync(_ snapshot: ActivitySnapshot, isEnabled: Bool) {
         guard isEnabled else {
-            // A disable mid-arm must also clear the dedupe memory, or re-enabling would see an
+            // A disable mid-arm must also clear the delivery memory, or re-enabling would see an
             // equal snapshot and never restart the activity.
-            lastPushed = nil
+            delivery.invalidate()
             end()
             return
         }
-        guard snapshot != lastPushed else { return }
-        // Recorded even if the request below fails, so a refused start isn't retried every second.
-        lastPushed = snapshot
+        let now = Date()
+        guard delivery.shouldPush(snapshot, at: now) else { return }
+        let phaseStartedAt = phaseClock.startDate(for: snapshot.phase, at: now)
         guard snapshot.phase != .idle else {
             end()
+            delivery.markPushed(snapshot)
             return
         }
-        let content = ActivityContent(state: snapshot, staleDate: Self.staleDate(for: snapshot))
+        let content = ActivityContent(state: snapshot, staleDate: snapshot.staleDate(phaseStartedAt: phaseStartedAt))
         if let activity {
             Task { await activity.update(content) }
+            delivery.markPushed(snapshot)
             return
         }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            delivery.markFailed(snapshot, at: now)
             log.record("liveActivityFailed", ["error": "disabledInSettings"])
             return
         }
         do {
             activity = try Activity.request(attributes: ScrawlActivityAttributes(), content: content, pushType: nil)
+            delivery.markPushed(snapshot)
             log.record("liveActivityStarted", ["phase": snapshot.phase.rawValue])
         } catch {
+            delivery.markFailed(snapshot, at: now)
             log.record("liveActivityFailed", ["error": String(describing: error)])
         }
     }
@@ -70,7 +76,7 @@ final class LiveActivityController {
     func endBeforeExit() {
         guard let activity else { return }
         self.activity = nil
-        lastPushed = nil
+        delivery.invalidate()
         let done = DispatchSemaphore(value: 0)
         Task.detached {
             await activity.end(nil, dismissalPolicy: .immediate)
@@ -84,15 +90,5 @@ final class LiveActivityController {
         self.activity = nil
         Task { await activity.end(nil, dismissalPolicy: .immediate) }
         log.record("liveActivityEnded")
-    }
-
-    /// Past this date the view reads "Scrawl stopped". The app always updates or ends the
-    /// activity before then, so reaching it means iOS killed Scrawl.
-    private static func staleDate(for snapshot: ActivitySnapshot) -> Date? {
-        switch snapshot.phase {
-        case .armed: snapshot.idleDeadline?.addingTimeInterval(10)
-        case .capturing: snapshot.captureStartedAt?.addingTimeInterval(ArmedSessionPolicy().maxCaptureDuration + 30)
-        case .idle, .loading, .transcribing: nil
-        }
     }
 }

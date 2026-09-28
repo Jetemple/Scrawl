@@ -25,7 +25,7 @@ public enum ArmLink {
     }
 
     public static func returnBundleID(in url: URL) -> String? {
-        queryValue(returnToKey, in: url)
+        queryValue(returnToKey, in: url).flatMap { isReturnable($0) ? $0 : nil }
     }
 
     public static func via(in url: URL) -> String? {

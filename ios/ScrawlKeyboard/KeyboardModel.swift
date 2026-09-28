@@ -70,9 +70,10 @@ final class KeyboardModel: ObservableObject {
     /// Finds the host app for the style chip. `controller.parent` may not be wired yet when
     /// `viewWillAppear` runs, so a miss is retried on the next few polls (2 s) and then left alone.
     private func refreshHost() {
-        guard host?.bundleID == nil, hostLookups < 4, let controller else { return }
-        hostLookups += 1
-        host = HostApp.lookUp(from: controller)
+        if host?.bundleID == nil, hostLookups < 4, let controller {
+            hostLookups += 1
+            host = HostApp.lookUp(from: controller)
+        }
         syncAppStyle()
     }
 
@@ -100,6 +101,10 @@ final class KeyboardModel: ObservableObject {
     /// Landing on the default clears the override instead of storing a copy of it, so the app
     /// keeps following the default if that changes later.
     func cycleStyle() {
+        guard controller?.hasFullAccess == true else {
+            syncAppStyle()
+            return
+        }
         guard let styles, let bundleID = host?.bundleID, let appStyle else { return }
         let next = appStyle.next
         styles.setStyle(next == styles.defaultStyle ? nil : next, for: bundleID)
