@@ -62,6 +62,7 @@ final class AppModel: ObservableObject {
         transcription.styles
     }
     private let host: DictationHost
+    private let liveActivity: LiveActivityController
     private let store: SharedStateStore
     private let mailbox: ResultMailbox
     private let signals: DarwinNotifier
@@ -89,6 +90,7 @@ final class AppModel: ObservableObject {
         let mailbox = ResultMailbox(directory: directory)
         let signals = DarwinNotifier()
         self.log = log
+        liveActivity = LiveActivityController(log: log)
         self.engine = engine
         self.transcription = transcription
         self.store = store
@@ -127,6 +129,7 @@ final class AppModel: ObservableObject {
             log.record("diedWhileArmed")
             try? store.writeState(.idle)
         }
+        liveActivity.endLeftovers()
         host.onChange = { [weak self] state in
             self?.hostDidChange(state)
         }
@@ -136,7 +139,10 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated { self?.host.disarm(message: reason) }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.host.tick() }
+            MainActor.assumeIsolated {
+                self?.host.tick()
+                self?.syncLiveActivity()
+            }
         }
         memoryObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -291,6 +297,7 @@ final class AppModel: ObservableObject {
 
     private func terminate() {
         log.record("terminated")
+        liveActivity.endBeforeExit()
         try? store.writeState(.idle)
     }
 
@@ -435,6 +442,17 @@ final class AppModel: ObservableObject {
             "appState": appStateName(),
             "battery": Double(UIDevice.current.batteryLevel),
         ])
+        syncLiveActivity()
+    }
+
+    /// Called on every host change and every 1 s tick. The controller dedupes, so this only
+    /// pushes when something visible moved (a new phase, a postponed idle deadline, new text).
+    private func syncLiveActivity() {
+        liveActivity.sync(ActivitySnapshot(
+            state: host.state,
+            idleDeadline: host.idleDeadline,
+            lastText: history.first?.text
+        ))
     }
 
     private func appStateName() -> String {

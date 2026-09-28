@@ -26,8 +26,10 @@ targets:
     platform: iOS
     sources:
       - ScrawlMobile
+      - Shared
     dependencies:
       - target: ScrawlKeyboard
+      - target: ScrawlWidgets
       - package: Scrawl
         product: DictationBridge
       - package: Scrawl
@@ -51,6 +53,7 @@ targets:
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: Scrawl records your voice only while you dictate, and transcribes it on this iPhone.
         NSSpeechRecognitionUsageDescription: The bake-off compares Scrawl with Apple's recognizer, run on this iPhone only.
+        NSSupportsLiveActivities: true
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:
@@ -97,11 +100,30 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile.keyboard
+  ScrawlWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ScrawlWidgets
+      - Shared
+    dependencies:
+      - package: Scrawl
+        product: DictationBridge
+    info:
+      path: ScrawlWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Scrawl
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile.widgets
 schemes:
   ScrawlMobile:
     build:
       targets:
         ScrawlMobile: all
         ScrawlKeyboard: all
+        ScrawlWidgets: all
     run:
       config: Debug

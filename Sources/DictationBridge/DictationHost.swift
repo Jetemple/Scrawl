@@ -223,6 +223,11 @@ public final class DictationHost {
         clips.all(now: now()).filter { $0.id != activeClipID }
     }
 
+    /// When an armed mic will turn itself off if nothing else happens. Nil unless armed.
+    public var idleDeadline: Date? {
+        state.phase == .armed ? lastActivity.addingTimeInterval(policy.idleTimeout) : nil
+    }
+
     /// Retries transcription for one unfinished clip. No-op if the clip's audio is missing or it
     /// is already being retried.
     public func retry(_ clip: PendingClip) async {

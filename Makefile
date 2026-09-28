@@ -47,11 +47,11 @@ lint:
 
 format:
 	@command -v swiftformat >/dev/null 2>&1 || { echo "Error: swiftformat not installed. Run: brew install swiftformat"; exit 1; }
-	swiftformat Sources Tests ios/ScrawlMobile ios/ScrawlKeyboard
+	swiftformat Sources Tests ios/ScrawlMobile ios/ScrawlKeyboard ios/ScrawlWidgets ios/Shared
 
 format-check:
 	@command -v swiftformat >/dev/null 2>&1 || { echo "Error: swiftformat not installed. Run: brew install swiftformat"; exit 1; }
-	swiftformat Sources Tests ios/ScrawlMobile ios/ScrawlKeyboard --lint
+	swiftformat Sources Tests ios/ScrawlMobile ios/ScrawlKeyboard ios/ScrawlWidgets ios/Shared --lint
 
 run:
 	./scripts/run-local.sh

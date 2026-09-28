@@ -480,6 +480,18 @@ final class DictationHostTests: XCTestCase {
         XCTAssertEqual(h.host.state.phase, .idle)
     }
 
+    func testIdleDeadlineFollowsActivityOnlyWhileArmed() throws {
+        let h = makeHarness()
+        XCTAssertEqual(h.host.idleDeadline, h.clock.now.addingTimeInterval(180))
+
+        h.clock.advance(60)
+        h.host.noteActivity()
+        XCTAssertEqual(h.host.idleDeadline, h.clock.now.addingTimeInterval(180))
+
+        _ = try h.startCaptureWithAudio()
+        XCTAssertNil(h.host.idleDeadline)
+    }
+
     func testStopHandsTheTranscriberTheHostApp() async throws {
         let h = makeHarness()
         _ = try h.startCaptureWithAudio(hostBundleID: "com.apple.MobileSMS")
