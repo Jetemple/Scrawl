@@ -13,7 +13,7 @@ struct ContentView: View {
                         BenchView()
                     }
                 } footer: {
-                    Text("Compare Parakeet with WhisperKit on your own voice.")
+                    Text("Compare Parakeet with WhisperKit and Apple's own recognizer on your voice.")
                 }
                 SetupSection()
             }

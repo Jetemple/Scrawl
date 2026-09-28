@@ -48,6 +48,7 @@ targets:
         CFBundleDisplayName: Scrawl
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: Scrawl records your voice only while you dictate, and transcribes it on this iPhone.
+        NSSpeechRecognitionUsageDescription: The bake-off compares Scrawl with Apple's recognizer, run on this iPhone only.
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:

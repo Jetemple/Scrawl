@@ -12,10 +12,14 @@ final class WhisperKitEngine: @unchecked Sendable {
         self.pipe = pipe
     }
 
-    /// Loads the model WhisperKit recommends for this iPhone. The first call downloads it from
-    /// Hugging Face and compiles it for the Neural Engine, which can take several minutes.
+    /// WhisperKit's own default on A16 to A18 iPhones is `openai_whisper-base`, far smaller than
+    /// Parakeet v3, so the bake-off pins the large-v3 turbo build it lists as supported instead.
+    static let modelName = "openai_whisper-large-v3-v20240930_turbo_632MB"
+
+    /// The first call downloads about 630 MB from Hugging Face and compiles it for the Neural
+    /// Engine, which can take several minutes.
     static func load() async throws -> WhisperKitEngine {
-        let modelName = WhisperKit.recommendedModels().default
+        let modelName = Self.modelName
         let pipe = try await WhisperKit(WhisperKitConfig(model: modelName))
         return WhisperKitEngine(modelName: modelName, pipe: pipe)
     }

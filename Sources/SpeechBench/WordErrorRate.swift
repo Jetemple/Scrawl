@@ -1,14 +1,20 @@
 import Foundation
 
 /// Word error rate: (substitutions + deletions + insertions) / reference word count, after
-/// lowercasing and stripping punctuation.
+/// lowercasing, stripping punctuation, and dropping filler words.
 public enum WordErrorRate {
+    /// Engines disagree on whether to write these down, and cleanup strips them anyway, so they
+    /// never count for or against an engine.
+    public static let fillers: Set<String> = ["um", "umm", "uh", "uhh", "uhm", "erm", "hm", "hmm", "mm"]
+
     public static func normalizedWords(_ text: String) -> [String] {
         text.lowercased()
             .replacingOccurrences(of: "\u{2019}", with: "'")
+            // "2,400" and "2400" are the same number.
+            .replacingOccurrences(of: #"(?<=\d),(?=\d)"#, with: "", options: .regularExpression)
             .split { !($0.isLetter || $0.isNumber || $0 == "'") }
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'")) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !fillers.contains($0) }
     }
 
     public static func compute(reference: String, hypothesis: String) -> Double {
