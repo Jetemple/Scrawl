@@ -1,6 +1,7 @@
 import DictationBridge
 import SwiftUI
 import UIKit
+import WritingStyle
 
 @MainActor
 final class KeyboardModel: ObservableObject {
@@ -8,18 +9,26 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var statusText: String?
     @Published private(set) var lastRequestFailed = false
     @Published var showsGlobe = true
+    /// The current app's style, or nil when the chip should hide (no full access or unknown app).
+    @Published private(set) var appStyle: WritingStyle?
+    /// True when the current app has its own style rather than following the default.
+    @Published private(set) var appStyleIsCustom = false
 
     private(set) weak var controller: UIInputViewController?
     private let client: KeyboardClient
     private var poll: Timer?
     private var deleteTimer: Timer?
     private var deletePressedAt: Date?
+    private let styles = UserDefaults(suiteName: BridgeConstants.appGroupID).map(AppStyleStore.init(defaults:))
+    private var host: HostApp.Lookup?
+    private var hostLookups = 0
 
     init(controller: UIInputViewController) {
         self.controller = controller
         client = KeyboardClient(directory: BridgeConstants.appGroupDirectory(), signals: DarwinNotifier())
         client.hasFullAccess = { [weak controller] in controller?.hasFullAccess ?? false }
         client.textBeforeCursor = { [weak controller] in controller?.textDocumentProxy.documentContextBeforeInput }
+        client.hostBundleID = { [weak self] in self?.resolvedHostBundleID() }
         client.onInsert = { [weak controller] text in controller?.textDocumentProxy.insertText(text) }
         client.onChange = { [weak self] in self?.sync() }
         client.startListening()
@@ -28,9 +37,15 @@ final class KeyboardModel: ObservableObject {
     /// Polls twice a second so a suspended or killed app shows up within the 5 s heartbeat window.
     func becameVisible() {
         client.becameVisible()
+        host = nil
+        hostLookups = 0
+        refreshHost()
         poll?.invalidate()
         poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.client.refresh() }
+            MainActor.assumeIsolated {
+                self?.client.refresh()
+                self?.refreshHost()
+            }
         }
     }
 
@@ -39,6 +54,10 @@ final class KeyboardModel: ObservableObject {
         poll = nil
         releaseDelete()
         client.becameHidden()
+        // The same extension process can be shown in a different app next time.
+        host = nil
+        appStyle = nil
+        appStyleIsCustom = false
         sync()
     }
 
@@ -46,6 +65,46 @@ final class KeyboardModel: ObservableObject {
         guard let controller else { return BridgeConstants.armURL }
         let host = HostApp.lookUp(from: controller)
         return ArmLink.url(returnTo: host.bundleID, via: host.via)
+    }
+
+    /// Finds the host app for the style chip. `controller.parent` may not be wired yet when
+    /// `viewWillAppear` runs, so a miss is retried on the next few polls (2 s) and then left alone.
+    private func refreshHost() {
+        guard host?.bundleID == nil, hostLookups < 4, let controller else { return }
+        hostLookups += 1
+        host = HostApp.lookUp(from: controller)
+        syncAppStyle()
+    }
+
+    /// The request path tries once more even after the chip gave up: taps are rare, and a
+    /// dictation without its app falls back to the default style.
+    private func resolvedHostBundleID() -> String? {
+        if host?.bundleID == nil, let controller {
+            host = HostApp.lookUp(from: controller)
+            syncAppStyle()
+        }
+        return host?.bundleID
+    }
+
+    private func syncAppStyle() {
+        guard let styles, let bundleID = host?.bundleID, controller?.hasFullAccess == true else {
+            appStyle = nil
+            appStyleIsCustom = false
+            return
+        }
+        let override = styles.overrides()[bundleID]
+        appStyle = override ?? styles.defaultStyle
+        appStyleIsCustom = override != nil
+    }
+
+    /// Landing on the default clears the override instead of storing a copy of it, so the app
+    /// keeps following the default if that changes later.
+    func cycleStyle() {
+        guard let styles, let bundleID = host?.bundleID, let appStyle else { return }
+        let next = appStyle.next
+        styles.setStyle(next == styles.defaultStyle ? nil : next, for: bundleID)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        syncAppStyle()
     }
 
     func pressMic() {

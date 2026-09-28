@@ -75,6 +75,8 @@ targets:
     dependencies:
       - package: Scrawl
         product: DictationBridge
+      - package: Scrawl
+        product: WritingStyle
     info:
       path: ScrawlKeyboard/Info.plist
       properties:

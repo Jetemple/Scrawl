@@ -1,6 +1,7 @@
 import DictationBridge
 import SwiftUI
 import UIKit
+import WritingStyle
 
 struct KeyboardView: View {
     @ObservedObject var model: KeyboardModel
@@ -29,6 +30,13 @@ struct KeyboardView: View {
                     onRelease: { model.releaseMic(openURL: openURL) },
                     onAbandon: model.abandonMic
                 )
+                if let style = model.appStyle {
+                    HStack {
+                        StyleChip(style: style, isCustom: model.appStyleIsCustom, action: model.cycleStyle)
+                        Spacer()
+                    }
+                    .padding(.leading, 16)
+                }
                 if case .capturing = model.mode {
                     HStack {
                         Spacer()
@@ -79,6 +87,32 @@ private enum KeyStyle {
     static let functionFill = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 0.27, alpha: 1) : UIColor(white: 0.68, alpha: 1)
     })
+}
+
+/// The current app's writing style. Tap to cycle; secondary text means the app follows the
+/// default style rather than its own.
+private struct StyleChip: View {
+    let style: WritingStyle
+    let isCustom: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "textformat")
+                Text(style.displayName)
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isCustom ? .primary : .secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(KeyStyle.functionFill, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Writing style for this app")
+        .accessibilityValue(style.displayName)
+        .accessibilityHint("Changes how dictations in this app are punctuated.")
+    }
 }
 
 private struct MicButton: View {
