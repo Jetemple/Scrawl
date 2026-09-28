@@ -6,19 +6,23 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public let text: String
     public let recordingDurationMS: Int?
     public let transcriptionLatencyMS: Int?
+    /// The app the text was dictated into (iOS only). Older records and the Mac app leave it nil.
+    public let appBundleID: String?
 
     public init(
         id: UUID,
         createdAt: Date,
         text: String,
         recordingDurationMS: Int? = nil,
-        transcriptionLatencyMS: Int? = nil
+        transcriptionLatencyMS: Int? = nil,
+        appBundleID: String? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
         self.text = text
         self.recordingDurationMS = recordingDurationMS
         self.transcriptionLatencyMS = transcriptionLatencyMS
+        self.appBundleID = appBundleID
     }
 }
 

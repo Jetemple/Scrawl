@@ -40,6 +40,21 @@ final class SharedStateStoreTests: XCTestCase {
         XCTAssertEqual(store.readRequest(), request)
     }
 
+    func testRequestKeepsItsHostApp() throws {
+        let request = BridgeRequest(issuedAt: Date(timeIntervalSinceReferenceDate: 1), hostBundleID: "com.apple.MobileSMS")
+        try SharedStateStore(directory: directory).writeRequest(request)
+
+        XCTAssertEqual(SharedStateStore(directory: directory).readRequest()?.hostBundleID, "com.apple.MobileSMS")
+    }
+
+    func testRequestWrittenBeforeM2cDecodesWithoutAHostApp() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00CF4FC964FF","issuedAt":1}"#
+
+        let request = try JSONDecoder().decode(BridgeRequest.self, from: Data(json.utf8))
+
+        XCTAssertNil(request.hostBundleID)
+    }
+
     func testCorruptStateFileReadsAsIdle() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: directory.appendingPathComponent("bridge-state.json"))

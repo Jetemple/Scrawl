@@ -25,6 +25,9 @@ public final class KeyboardClient {
     public private(set) var pendingRequestID: UUID?
     public var hasFullAccess: () -> Bool = { false }
     public var textBeforeCursor: () -> String? = { nil }
+    /// The app this keyboard is typing into, stamped on each request so the app can use that
+    /// app's writing style. `KeyboardModel` supplies it from `HostApp.lookUp`.
+    public var hostBundleID: () -> String? = { nil }
     public var onInsert: ((String) -> Void)?
     public var onChange: (() -> Void)?
 
@@ -234,7 +237,7 @@ public final class KeyboardClient {
 
     private func beginCapture() {
         guard let store else { return }
-        let request = BridgeRequest(issuedAt: now())
+        let request = BridgeRequest(issuedAt: now(), hostBundleID: hostBundleID())
         do {
             try store.writeRequest(request)
         } catch {

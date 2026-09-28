@@ -43,8 +43,10 @@ private final class FakeTranscriber: DictationTranscriber {
     var error: Error?
     var keepsAudioOnFailure = true
     private(set) var fileExistedDuringTranscription: Bool?
+    private(set) var lastAudio: CapturedAudio?
 
     func transcribe(_ audio: CapturedAudio) async throws -> String {
+        lastAudio = audio
         fileExistedDuringTranscription = FileManager.default.fileExists(atPath: audio.fileURL.path)
         if let error { throw error }
         return text
@@ -137,16 +139,16 @@ private final class Harness {
     }
 
     @discardableResult
-    func issueRequest() throws -> BridgeRequest {
-        let request = BridgeRequest(issuedAt: clock.now)
+    func issueRequest(hostBundleID: String? = nil) throws -> BridgeRequest {
+        let request = BridgeRequest(issuedAt: clock.now, hostBundleID: hostBundleID)
         try store.writeRequest(request)
         return request
     }
 
     /// Fires `startCapture` for a pending request and lets the fake engine "record" into
     /// whatever file the host asked for.
-    func startCaptureWithAudio() throws -> (request: BridgeRequest, audio: CapturedAudio) {
-        let request = try issueRequest()
+    func startCaptureWithAudio(hostBundleID: String? = nil) throws -> (request: BridgeRequest, audio: CapturedAudio) {
+        let request = try issueRequest(hostBundleID: hostBundleID)
         signals.fire(.startCapture)
         let audio = CapturedAudio(fileURL: engine.lastBeginURL!, duration: 2.5)
         return (request, audio)
@@ -476,5 +478,28 @@ final class DictationHostTests: XCTestCase {
         h.clock.advance(10)
         h.host.tick()
         XCTAssertEqual(h.host.state.phase, .idle)
+    }
+
+    func testStopHandsTheTranscriberTheHostApp() async throws {
+        let h = makeHarness()
+        _ = try h.startCaptureWithAudio(hostBundleID: "com.apple.MobileSMS")
+
+        await h.host.stopCapture()
+
+        XCTAssertEqual(h.transcriber.lastAudio?.hostBundleID, "com.apple.MobileSMS")
+    }
+
+    func testRetryHandsTheTranscriberTheHostApp() async throws {
+        let h = makeHarness()
+        h.transcriber.error = ModelExploded()
+        _ = try h.startCaptureWithAudio(hostBundleID: "com.apple.mobilenotes")
+        await h.host.stopCapture()
+        h.transcriber.error = nil
+
+        let clip = try XCTUnwrap(h.host.unfinishedClips().first)
+        XCTAssertEqual(clip.hostBundleID, "com.apple.mobilenotes")
+        await h.host.retry(clip)
+
+        XCTAssertEqual(h.transcriber.lastAudio?.hostBundleID, "com.apple.mobilenotes")
     }
 }

@@ -3,10 +3,13 @@ import Foundation
 public struct CapturedAudio: Equatable, Sendable {
     public var fileURL: URL
     public var duration: TimeInterval
+    /// The app this dictation is for. The engine leaves it nil; the host fills it from the clip.
+    public var hostBundleID: String?
 
-    public init(fileURL: URL, duration: TimeInterval) {
+    public init(fileURL: URL, duration: TimeInterval, hostBundleID: String? = nil) {
         self.fileURL = fileURL
         self.duration = duration
+        self.hostBundleID = hostBundleID
     }
 }
 
@@ -119,7 +122,8 @@ public final class DictationHost {
         guard state.phase == .armed, engine.isArmed, let request = store.readRequest() else { return }
         lastActivity = now()
         let clip = PendingClip(
-            id: UUID(), requestID: request.id, createdAt: now(), duration: nil, attempts: 0, lastError: nil
+            id: UUID(), requestID: request.id, createdAt: now(), duration: nil, attempts: 0, lastError: nil,
+            hostBundleID: request.hostBundleID
         )
         do {
             try clips.save(clip)
@@ -140,7 +144,7 @@ public final class DictationHost {
 
     public func stopCapture() async {
         guard state.phase == .capturing, let requestID = state.requestID, let clipID = activeClipID else { return }
-        guard let audio = engine.endCapture() else {
+        guard var audio = engine.endCapture() else {
             clips.remove(clipID)
             activeClipID = nil
             finish(requestID: requestID, text: nil, error: "No audio was captured.")
@@ -149,6 +153,7 @@ public final class DictationHost {
         if var clip = clips.clip(clipID) {
             clip.duration = audio.duration
             try? clips.save(clip)
+            audio.hostBundleID = clip.hostBundleID
         }
         publish(phase: .transcribing, requestID: requestID)
         let outcome = await transcribeClip(clipID, audio: audio, requestID: requestID)
@@ -229,7 +234,7 @@ public final class DictationHost {
         }
         busyClips.insert(clip.id)
         defer { busyClips.remove(clip.id) }
-        let audio = CapturedAudio(fileURL: audioURL, duration: clip.duration ?? 0)
+        let audio = CapturedAudio(fileURL: audioURL, duration: clip.duration ?? 0, hostBundleID: clip.hostBundleID)
         _ = await transcribeClip(clip.id, audio: audio, requestID: nil)
     }
 

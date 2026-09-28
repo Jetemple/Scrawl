@@ -46,9 +46,13 @@ public struct BridgeState: Codable, Equatable, Sendable {
 public struct BridgeRequest: Codable, Equatable, Sendable {
     public var id: UUID
     public var issuedAt: Date
+    /// The app the keyboard was typing into, when the keyboard's private lookup found it.
+    /// Requests written before M2c have no such key and decode as nil.
+    public var hostBundleID: String?
 
-    public init(id: UUID = UUID(), issuedAt: Date) {
+    public init(id: UUID = UUID(), issuedAt: Date, hostBundleID: String? = nil) {
         self.id = id
         self.issuedAt = issuedAt
+        self.hostBundleID = hostBundleID
     }
 }

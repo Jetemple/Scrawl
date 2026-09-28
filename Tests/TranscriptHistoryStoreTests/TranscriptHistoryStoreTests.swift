@@ -164,6 +164,21 @@ final class TranscriptHistoryStoreTests: XCTestCase {
         XCTAssertEqual(permissions, 0o600, "history.json must be owner-read/write only (0600)")
     }
 
+    func testRecordKeepsItsAppAndItIsOptional() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TranscriptHistoryStoreTests-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = JSONTranscriptHistoryStore(fileURL: url)
+
+        try store.add(TranscriptRecord(
+            id: UUID(), createdAt: Date(timeIntervalSince1970: 1), text: "hi", appBundleID: "com.apple.MobileSMS"
+        ))
+        try store.add(TranscriptRecord(id: UUID(), createdAt: Date(timeIntervalSince1970: 2), text: "no app"))
+
+        let records = JSONTranscriptHistoryStore(fileURL: url).records()
+        XCTAssertEqual(records.map(\.appBundleID), [nil, "com.apple.MobileSMS"])
+    }
+
     private func record(text: String) -> TranscriptRecord {
         TranscriptRecord(id: UUID(), createdAt: Date(), text: text)
     }

@@ -145,6 +145,15 @@ final class KeyboardClientTests: XCTestCase {
         XCTAssertEqual(h.signals.posted, [.startCapture])
     }
 
+    func testRequestCarriesTheHostApp() throws {
+        let h = try makeHarness()
+        h.client.hostBundleID = { "com.apple.MobileSMS" }
+
+        _ = try h.tapToStart()
+
+        XCTAssertEqual(h.store.readRequest()?.hostBundleID, "com.apple.MobileSMS")
+    }
+
     func testSecondTapBeforeTheAppAnswersStops() throws {
         let h = try makeHarness()
         _ = try h.tapToStart()

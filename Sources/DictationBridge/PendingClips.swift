@@ -10,6 +10,8 @@ public struct PendingClip: Codable, Equatable, Sendable, Identifiable {
     public var duration: TimeInterval?
     public var attempts: Int
     public var lastError: String?
+    /// Copied from the request so a retry, even after a relaunch, uses the right app's style.
+    public var hostBundleID: String?
 
     public init(
         id: UUID,
@@ -17,7 +19,8 @@ public struct PendingClip: Codable, Equatable, Sendable, Identifiable {
         createdAt: Date,
         duration: TimeInterval?,
         attempts: Int,
-        lastError: String?
+        lastError: String?,
+        hostBundleID: String? = nil
     ) {
         self.id = id
         self.requestID = requestID
@@ -25,6 +28,7 @@ public struct PendingClip: Codable, Equatable, Sendable, Identifiable {
         self.duration = duration
         self.attempts = attempts
         self.lastError = lastError
+        self.hostBundleID = hostBundleID
     }
 }
 

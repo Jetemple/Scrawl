@@ -111,4 +111,25 @@ final class PendingClipsTests: XCTestCase {
 
         XCTAssertEqual(clips.all().map(\.id), [earlier.id, later.id])
     }
+
+    func testClipKeepsItsHostApp() throws {
+        let (clips, directory) = makeStore()
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let clip = PendingClip(
+            id: UUID(), requestID: nil, createdAt: Date(), duration: nil, attempts: 0, lastError: nil,
+            hostBundleID: "com.apple.mobilenotes"
+        )
+
+        try clips.save(clip)
+
+        XCTAssertEqual(clips.clip(clip.id)?.hostBundleID, "com.apple.mobilenotes")
+    }
+
+    func testClipWrittenBeforeM2cDecodesWithoutAHostApp() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00CF4FC964FF","createdAt":1,"attempts":0}"#
+
+        let clip = try JSONDecoder().decode(PendingClip.self, from: Data(json.utf8))
+
+        XCTAssertNil(clip.hostBundleID)
+    }
 }
