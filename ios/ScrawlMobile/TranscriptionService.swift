@@ -25,25 +25,10 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
     let history: TranscriptHistoryStoring
     private let provider = ParakeetTranscriptionProvider()
     let dictionary: DictionaryStoring
+    let styles: AppStyleStore
     private let log: DiagnosticsLog
 
-    private let styleLock = NSLock()
-    private var storedWritingStyle: WritingStyle = .formal
-
-    var writingStyle: WritingStyle {
-        get {
-            styleLock.lock()
-            defer { styleLock.unlock() }
-            return storedWritingStyle
-        }
-        set {
-            styleLock.lock()
-            defer { styleLock.unlock() }
-            storedWritingStyle = newValue
-        }
-    }
-
-    init(log: DiagnosticsLog = .shared) {
+    init(styles: AppStyleStore, log: DiagnosticsLog = .shared) {
         let directory = URL.applicationSupportDirectory.appendingPathComponent("Scrawl", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         history = JSONTranscriptHistoryStore(fileURL: directory.appendingPathComponent("history.json"))
@@ -51,6 +36,7 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         // First launch only: an empty store gets the bake-off corrections. Later launches
         // (and the future dictionary editor) own their entries after that.
         try? DictionarySeed.ensureSeeded(dictionary)
+        self.styles = styles
         self.log = log
     }
 
@@ -92,19 +78,23 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         do {
             let raw = try await rawTranscribe(audio.fileURL)
             let corrected = dictionary.apply(to: raw)
-            let text = WritingStyleFormatter.apply(style: writingStyle, to: corrected)
+            let style = styles.style(for: audio.hostBundleID)
+            let text = WritingStyleFormatter.apply(style: style, to: corrected)
             let latencyMS = Int(Date().timeIntervalSince(startedAt) * 1000)
             try? history.add(TranscriptRecord(
                 id: UUID(),
                 createdAt: Date(),
                 text: text,
                 recordingDurationMS: Int(audio.duration * 1000),
-                transcriptionLatencyMS: latencyMS
+                transcriptionLatencyMS: latencyMS,
+                appBundleID: audio.hostBundleID
             ))
             log.record("transcribed", [
                 "seconds": audio.duration,
                 "latencyMS": latencyMS,
                 "words": text.split(separator: " ").count,
+                "style": style.rawValue,
+                "app": audio.hostBundleID ?? "none",
                 "raw": raw,
             ])
             return text

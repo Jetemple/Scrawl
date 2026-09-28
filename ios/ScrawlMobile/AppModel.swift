@@ -17,12 +17,13 @@ final class AppModel: ObservableObject {
     static let idleChoices = [1, 3, 10, 30]
     private static let idleMinutesKey = "idleMinutes"
     private static let returnsToPreviousAppKey = "returnsToPreviousApp"
-    private static let writingStyleKey = "writingStyle"
+    private static let legacyWritingStyleKey = "writingStyle"
 
+    /// The style for any app without its own. Lives in the App Group so the keyboard's style
+    /// chip and the transcriber agree on it.
     @Published var writingStyle: WritingStyle {
         didSet {
-            UserDefaults.standard.set(writingStyle.rawValue, forKey: Self.writingStyleKey)
-            transcription.writingStyle = writingStyle
+            appStyles.defaultStyle = writingStyle
         }
     }
 
@@ -56,6 +57,10 @@ final class AppModel: ObservableObject {
     let engine: HotMicEngine
     let log: DiagnosticsLog
     let transcription: TranscriptionService
+
+    var appStyles: AppStyleStore {
+        transcription.styles
+    }
     private let host: DictationHost
     private let store: SharedStateStore
     private let mailbox: ResultMailbox
@@ -73,7 +78,11 @@ final class AppModel: ObservableObject {
     init() {
         let log = DiagnosticsLog.shared
         let engine = HotMicEngine(log: log)
-        let transcription = TranscriptionService(log: log)
+        let styles = AppStyleStore(defaults: UserDefaults(suiteName: BridgeConstants.appGroupID) ?? .standard)
+        // Carry M2b's default over before seeding, since seeds are relative to the default.
+        styles.adoptLegacyDefault(UserDefaults.standard.string(forKey: Self.legacyWritingStyleKey))
+        styles.ensureSeeded()
+        let transcription = TranscriptionService(styles: styles, log: log)
         let groupDirectory = BridgeConstants.appGroupDirectory()
         let directory = groupDirectory ?? URL.documentsDirectory.appendingPathComponent("bridge", isDirectory: true)
         let store = SharedStateStore(directory: directory)
@@ -90,10 +99,7 @@ final class AppModel: ObservableObject {
         let savedIdleMinutes = UserDefaults.standard.object(forKey: Self.idleMinutesKey) as? Int ?? 3
         idleMinutes = savedIdleMinutes
         returnsToPreviousApp = UserDefaults.standard.object(forKey: Self.returnsToPreviousAppKey) as? Bool ?? true
-        let savedWritingStyleRaw = UserDefaults.standard.string(forKey: Self.writingStyleKey)
-        let savedWritingStyle = savedWritingStyleRaw.flatMap(WritingStyle.init(rawValue:)) ?? .formal
-        writingStyle = savedWritingStyle
-        transcription.writingStyle = savedWritingStyle
+        writingStyle = styles.defaultStyle
         let clipsDirectory = URL.applicationSupportDirectory
             .appendingPathComponent("Scrawl", isDirectory: true)
             .appendingPathComponent("pending", isDirectory: true)
