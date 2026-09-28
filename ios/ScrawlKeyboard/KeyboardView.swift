@@ -8,12 +8,20 @@ struct KeyboardView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(model.statusText ?? " ")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 34)
+            HStack(spacing: 8) {
+                Text(model.statusText ?? " ")
+                    .font(.footnote)
+                    .foregroundStyle(model.lastRequestFailed ? .red : .secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                if model.lastRequestFailed {
+                    Button("Retry") { model.retry(openURL: openURL) }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.plain)
+                        .foregroundColor(.accentColor)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 34)
             ZStack {
                 MicButton(
                     mode: model.mode,

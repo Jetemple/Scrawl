@@ -6,6 +6,7 @@ import UIKit
 final class KeyboardModel: ObservableObject {
     @Published private(set) var mode: KeyboardMode = .needsArm
     @Published private(set) var statusText: String?
+    @Published private(set) var lastRequestFailed = false
     @Published var showsGlobe = true
 
     private(set) weak var controller: UIInputViewController?
@@ -53,6 +54,13 @@ final class KeyboardModel: ObservableObject {
     }
 
     func releaseMic(openURL: OpenURLAction) {
+        guard client.releaseMic() == .openApp else { return }
+        openApp(openURL: openURL)
+    }
+
+    func retry(openURL: OpenURLAction) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        client.pressMic()
         guard client.releaseMic() == .openApp else { return }
         openApp(openURL: openURL)
     }
@@ -127,5 +135,6 @@ final class KeyboardModel: ObservableObject {
     private func sync() {
         mode = client.mode
         statusText = client.statusText
+        lastRequestFailed = client.lastRequestFailed
     }
 }

@@ -41,6 +41,7 @@ public final class KeyboardClient {
     }
     private var press: Press?
     private var notice: String?
+    public private(set) var lastRequestFailed = false
     private var isVisible = false
 
     /// `directory` is the App Group container, nil when the keyboard can't reach it.
@@ -138,6 +139,7 @@ public final class KeyboardClient {
     /// Touch-down on the mic key. Starts recording immediately if the mic is ready and idle;
     /// otherwise behaves like the first half of a tap (opens the app, or queues while loading).
     public func pressMic() {
+        lastRequestFailed = false
         reload()
         defer { onChange?() }
         switch mode {
@@ -199,6 +201,7 @@ public final class KeyboardClient {
            let issuedAt = pendingIssuedAt, current.timeIntervalSince(issuedAt) > Self.startTimeout {
             clearPending()
             notice = "Scrawl didn't respond. Try again."
+            lastRequestFailed = true
         }
         mode = KeyboardMode.resolve(hasFullAccess: store != nil && hasFullAccess(), state: state, now: current)
         startIfJustArmed(now: current)

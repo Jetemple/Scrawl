@@ -230,6 +230,23 @@ final class KeyboardClientTests: XCTestCase {
         XCTAssertEqual(h.client.statusText, "Scrawl didn't respond. Try again.")
     }
 
+    func testLastRequestFailedTracksTimeoutAndClearsOnNextPress() throws {
+        let h = try makeHarness()
+        _ = try h.tapToStart()
+        XCTAssertFalse(h.client.lastRequestFailed)
+
+        h.clock.advance(KeyboardClient.startTimeout - 0.1)
+        h.client.refresh()
+        XCTAssertFalse(h.client.lastRequestFailed)
+
+        h.clock.advance(0.2)
+        h.client.refresh()
+        XCTAssertTrue(h.client.lastRequestFailed)
+
+        h.client.pressMic()
+        XCTAssertFalse(h.client.lastRequestFailed)
+    }
+
     func testNoTimeoutOnceTheAppHasTheRequest() throws {
         let h = try makeHarness()
         let requestID = try h.tapToStart()
