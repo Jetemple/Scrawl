@@ -105,6 +105,7 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
                 "seconds": audio.duration,
                 "latencyMS": latencyMS,
                 "words": text.split(separator: " ").count,
+                "raw": raw,
             ])
             return text
         } catch TranscriptionServiceError.noSpeech {
