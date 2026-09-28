@@ -44,9 +44,21 @@ final class KeyboardModel: ObservableObject {
         return ArmLink.url(returnTo: host.bundleID, via: host.via)
     }
 
-    func tapMic(openURL: OpenURLAction) {
+    func pressMic() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        guard client.tapMic() == .openApp else { return }
+        client.pressMic()
+    }
+
+    func releaseMic(openURL: OpenURLAction) {
+        guard client.releaseMic() == .openApp else { return }
+        openApp(openURL: openURL)
+    }
+
+    func abandonMic() {
+        client.abandonPress()
+    }
+
+    private func openApp(openURL: OpenURLAction) {
         let url = armURL()
         openURL(url) { [weak self] accepted in
             guard let self, !accepted else { return }

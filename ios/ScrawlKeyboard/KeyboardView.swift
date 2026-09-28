@@ -15,7 +15,12 @@ struct KeyboardView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: 34)
             ZStack {
-                MicButton(mode: model.mode) { model.tapMic(openURL: openURL) }
+                MicButton(
+                    mode: model.mode,
+                    onPress: model.pressMic,
+                    onRelease: { model.releaseMic(openURL: openURL) },
+                    onAbandon: model.abandonMic
+                )
                 if case .capturing = model.mode {
                     HStack {
                         Spacer()
@@ -70,26 +75,48 @@ private enum KeyStyle {
 
 private struct MicButton: View {
     let mode: KeyboardMode
-    let action: @MainActor () -> Void
+    let onPress: () -> Void
+    let onRelease: () -> Void
+    let onAbandon: () -> Void
+    @State private var isPressed = false
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                ZStack {
-                    Circle()
-                        .fill(fill)
-                        .frame(width: 84, height: 84)
-                    icon
-                }
-                caption
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+        VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(fill)
+                    .frame(width: 84, height: 84)
+                    .scaleEffect(isPressed ? 0.94 : 1)
+                icon
+                TouchKey(
+                    onPress: {
+                        isPressed = true
+                        onPress()
+                    },
+                    onRelease: {
+                        isPressed = false
+                        onRelease()
+                    },
+                    onAbandon: {
+                        isPressed = false
+                        onAbandon()
+                    }
+                )
+                .frame(width: 84, height: 84)
+                .allowsHitTesting(mode != .transcribing)
             }
+            caption
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
-        .buttonStyle(.plain)
-        .disabled(mode == .transcribing)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            onPress()
+            onRelease()
+        }
     }
 
     private var fill: Color {
@@ -132,7 +159,7 @@ private struct MicButton: View {
         case .loading:
             Text("Loading model…")
         case .ready:
-            Text("Tap to dictate")
+            Text("Tap or hold to dictate")
         case let .capturing(startedAt):
             TimelineView(.periodic(from: startedAt, by: 1)) { context in
                 Text(Duration.seconds(max(0, context.date.timeIntervalSince(startedAt))).formatted(.time(pattern: .minuteSecond)))

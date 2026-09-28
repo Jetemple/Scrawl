@@ -14,6 +14,9 @@ public final class KeyboardClient {
     public static let startTimeout: TimeInterval = 2
     /// How long after "Open Scrawl" a return to the keyboard still starts recording by itself.
     public static let armIntentWindow: TimeInterval = 60
+    /// Holds shorter than this are treated as a tap: recording continues until the next tap.
+    /// Holds at or past this are treated as hold-to-talk: releasing stops the recording.
+    public static let holdThreshold: TimeInterval = 0.4
     private static let armIntentKey = "armIntentAt"
 
     public private(set) var mode: KeyboardMode = .needsArm
@@ -30,6 +33,11 @@ public final class KeyboardClient {
     private let now: () -> Date
     private var state: BridgeState = .idle
     private var pendingIssuedAt: Date?
+    private struct Press {
+        var at: Date
+        var startedRecording: Bool
+    }
+    private var press: Press?
     private var notice: String?
     private var isVisible = false
 
@@ -73,6 +81,7 @@ public final class KeyboardClient {
     /// app's Recent list.
     public func becameHidden() {
         isVisible = false
+        press = nil
         guard pendingRequestID != nil else { return }
         if mode != .transcribing {
             signals.post(.cancelCapture)
@@ -118,6 +127,48 @@ public final class KeyboardClient {
         case .transcribing:
             return .none
         }
+    }
+
+    /// Touch-down on the mic key. Starts recording immediately if the mic is ready and idle;
+    /// otherwise behaves like the first half of a tap (opens the app, or queues while loading).
+    public func pressMic() {
+        reload()
+        defer { onChange?() }
+        switch mode {
+        case .ready where pendingRequestID == nil:
+            notice = nil
+            beginCapture()
+            press = Press(at: now(), startedRecording: true)
+        default:
+            press = Press(at: now(), startedRecording: false)
+        }
+    }
+
+    /// Touch-up on the mic key. A press that started recording and was held past
+    /// `holdThreshold` stops it; a quick tap leaves recording running for a second tap to stop.
+    /// A press that did not start recording (mic was off or loading) falls through to `tapMic()`
+    /// so the app still opens or the tap still queues.
+    @discardableResult
+    public func releaseMic() -> MicAction {
+        guard let ended = endPress() else { return .none }
+        return ended.startedRecording ? .none : tapMic()
+    }
+
+    /// Touch-cancel (finger dragged off the key, or the system interrupted the touch). Same
+    /// stop-if-held behavior as `releaseMic()`, but never falls through to `tapMic()`: an
+    /// abandoned press when the mic was off should not surprise-open the app.
+    public func abandonPress() {
+        _ = endPress()
+    }
+
+    private func endPress() -> Press? {
+        guard let ended = press else { return nil }
+        press = nil
+        if ended.startedRecording, now().timeIntervalSince(ended.at) >= Self.holdThreshold, pendingRequestID != nil {
+            signals.post(.stopCapture)
+        }
+        onChange?()
+        return ended
     }
 
     /// The ✕ button: throw away the recording in progress.

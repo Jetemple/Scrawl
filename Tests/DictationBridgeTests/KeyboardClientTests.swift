@@ -353,6 +353,106 @@ final class KeyboardClientTests: XCTestCase {
         XCTAssertEqual(h.signals.posted, [.startCapture])
     }
 
+    func testPressStartsRecordingAtOnceWhenReady() throws {
+        let h = try makeHarness()
+        try h.publish(.armed)
+        h.client.becameVisible()
+
+        h.client.pressMic()
+
+        XCTAssertNotNil(h.client.pendingRequestID)
+        XCTAssertEqual(h.signals.posted, [.startCapture])
+    }
+
+    func testHoldThenReleaseStopsIt() throws {
+        let h = try makeHarness()
+        try h.publish(.armed)
+        h.client.becameVisible()
+        h.client.pressMic()
+
+        h.clock.advance(KeyboardClient.holdThreshold + 0.1)
+        XCTAssertEqual(h.client.releaseMic(), .none)
+
+        XCTAssertEqual(h.signals.posted, [.startCapture, .stopCapture])
+    }
+
+    func testQuickTapKeepsRecordingUntilTheNextTap() throws {
+        let h = try makeHarness()
+        try h.publish(.armed)
+        h.client.becameVisible()
+        h.client.pressMic()
+
+        XCTAssertEqual(h.client.releaseMic(), .none, "a quick tap should not stop what it just started")
+        XCTAssertEqual(h.signals.posted, [.startCapture])
+
+        try h.publish(.capturing, requestID: h.client.pendingRequestID)
+        h.signals.fire(.stateChanged)
+        h.client.pressMic()
+        XCTAssertEqual(h.client.releaseMic(), .none)
+
+        XCTAssertEqual(h.signals.posted, [.startCapture, .stopCapture])
+    }
+
+    func testReleaseWithoutAPressDoesNothing() throws {
+        let h = try makeHarness()
+
+        XCTAssertEqual(h.client.releaseMic(), .none)
+        XCTAssertEqual(h.signals.posted, [])
+    }
+
+    func testPressWhenOffOpensTheAppOnRelease() throws {
+        let h = try makeHarness()
+        h.client.becameVisible()
+
+        h.client.pressMic()
+        XCTAssertEqual(h.client.releaseMic(), .openApp)
+    }
+
+    func testHoldWhileLoadingQueues() throws {
+        let h = try makeHarness()
+        try h.publish(.loading)
+        h.client.becameVisible()
+
+        h.client.pressMic()
+        XCTAssertEqual(h.client.releaseMic(), .none)
+        XCTAssertEqual(h.client.statusText, "Recording starts when the model is ready.")
+        XCTAssertEqual(h.signals.posted, [])
+    }
+
+    func testAbandonedHoldStopsRecording() throws {
+        let h = try makeHarness()
+        try h.publish(.armed)
+        h.client.becameVisible()
+        h.client.pressMic()
+
+        h.clock.advance(KeyboardClient.holdThreshold + 0.1)
+        h.client.abandonPress()
+
+        XCTAssertEqual(h.signals.posted, [.startCapture, .stopCapture])
+    }
+
+    func testAbandonedPressWhenOffDoesNothing() throws {
+        let h = try makeHarness()
+        h.client.becameVisible()
+
+        h.client.pressMic()
+        h.client.abandonPress()
+
+        XCTAssertEqual(h.signals.posted, [])
+    }
+
+    func testHidingDuringAHoldForgetsThePress() throws {
+        let h = try makeHarness()
+        try h.publish(.armed)
+        h.client.becameVisible()
+        h.client.pressMic()
+
+        h.client.becameHidden()
+
+        XCTAssertEqual(h.client.releaseMic(), .none, "the press was forgotten, not just the pending request")
+        XCTAssertEqual(h.signals.posted, [.startCapture, .cancelCapture])
+    }
+
     func testArmIntentExpires() throws {
         let h = try makeHarness()
         h.client.becameVisible()
