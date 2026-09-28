@@ -199,6 +199,8 @@ final class AppModel: ObservableObject {
     func arm() async {
         // A second tap while loading joins the in-flight arming instead of doubling it.
         if let armTask {
+            // The system breadcrumb may need a moment after the app opens before it is valid.
+            try? await Task.sleep(for: .milliseconds(300))
             returnToKeyboardApp()
             await armTask.value
             return
@@ -206,6 +208,8 @@ final class AppModel: ObservableObject {
         errorMessage = nil
         guard !engine.isArmed else {
             host.noteActivity()
+            // The system breadcrumb may need a moment after the app opens before it is valid.
+            try? await Task.sleep(for: .milliseconds(300))
             returnToKeyboardApp()
             return
         }
@@ -230,6 +234,8 @@ final class AppModel: ObservableObject {
                 return
             }
             host.engineIsLoading()
+            // The system breadcrumb may need a moment after the app opens before it is valid.
+            try? await Task.sleep(for: .milliseconds(300))
             returnToKeyboardApp()
             // A cold model load takes ~20 s. The host stays loading (keyboard queues the tap
             // and shows "Loading model...") until the model answers, so no dictation can start
