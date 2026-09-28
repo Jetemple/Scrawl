@@ -18,6 +18,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var selfTestStatus: String?
     @Published private(set) var modelState: ModelState
     @Published private(set) var history: [TranscriptRecord]
+    @Published private(set) var unfinished: [PendingClip] = []
+    @Published private(set) var retrying: Set<UUID> = []
+    @Published var unfinishedNotice: String?
+    private var recoveryTask: Task<Void, Never>?
     @Published var errorMessage: String?
     @Published var justArmedFromKeyboard = false
     @Published private(set) var isArming = false
@@ -86,6 +90,7 @@ final class AppModel: ObservableObject {
             self?.hostDidChange(state)
         }
         host.startListening()
+        refreshLists()
         engine.onLostMicrophone = { [weak self] reason in
             MainActor.assumeIsolated { self?.host.disarm(message: reason) }
         }
@@ -127,6 +132,7 @@ final class AppModel: ObservableObject {
             Task {
                 await ensureWarm()
             }
+            recoverUnfinished()
         }
     }
 
@@ -271,6 +277,7 @@ final class AppModel: ObservableObject {
         switch scenePhase {
         case .active:
             host.noteActivity()
+            refreshLists()
         case .background:
             justArmedFromKeyboard = false
         default:
@@ -312,6 +319,41 @@ final class AppModel: ObservableObject {
         log.record("selfTest", ["passed": false])
     }
 
+    private func refreshLists() {
+        history = transcription.history.records()
+        unfinished = host.unfinishedClips()
+        log.record("refreshLists", ["unfinished": unfinished.count, "history": history.count])
+    }
+
+    /// Retries every unfinished clip once the mic is armed and idle. Guarded so a second arm
+    /// (or the initial `start()` call racing an arm) never runs two recovery passes at once.
+    func recoverUnfinished() {
+        guard recoveryTask == nil else { return }
+        recoveryTask = Task {
+            defer { recoveryTask = nil }
+            guard transcription.isModelReady else { return }
+            await ensureWarm()
+            let outcomes = await host.recoverUnfinished()
+            log.record("recovered", ["count": outcomes.count])
+            refreshLists()
+        }
+    }
+
+    func retry(_ clip: PendingClip) {
+        guard !retrying.contains(clip.id) else { return }
+        retrying.insert(clip.id)
+        Task {
+            await host.retry(clip)
+            retrying.remove(clip.id)
+            refreshLists()
+        }
+    }
+
+    func discard(_ clip: PendingClip) {
+        host.discardClip(clip)
+        refreshLists()
+    }
+
     private func hostDidChange(_ state: BridgeState) {
         phase = state.phase
         hostMessage = state.message
@@ -322,7 +364,10 @@ final class AppModel: ObservableObject {
             justArmedFromKeyboard = true
         }
         if state.phase == .armed || state.phase == .idle {
-            history = transcription.history.records()
+            refreshLists()
+        }
+        if state.phase == .armed {
+            recoverUnfinished()
         }
         log.record("phase", [
             "phase": state.phase.rawValue,

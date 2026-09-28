@@ -39,7 +39,7 @@ struct MicSection: View {
         } header: {
             Text("Mic")
         } footer: {
-            Text("While the mic is on, iOS shows an orange dot. Audio is kept only while you dictate and is deleted after transcription. The mic turns itself off after 3 minutes without dictation.")
+            Text("While the mic is on, iOS shows an orange dot. Your words are kept until they become text, you delete them, or 7 days pass. The mic turns itself off after 3 minutes without dictation.")
         }
     }
 

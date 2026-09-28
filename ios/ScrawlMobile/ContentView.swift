@@ -7,6 +7,7 @@ struct ContentView: View {
                 MicSection()
                 ModelSection()
                 SelfTestSection()
+                UnfinishedSection()
                 HistorySection()
                 Section {
                     NavigationLink("Bake-off") {
