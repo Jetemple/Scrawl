@@ -31,6 +31,9 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         history = JSONTranscriptHistoryStore(fileURL: directory.appendingPathComponent("history.json"))
         dictionary = JSONDictionaryStore(fileURL: directory.appendingPathComponent("dictionary.json"))
+        // First launch only: an empty store gets the bake-off corrections. Later launches
+        // (and the future dictionary editor) own their entries after that.
+        try? DictionarySeed.ensureSeeded(dictionary)
         self.log = log
     }
 
