@@ -38,8 +38,12 @@ final class WritingStyleFormatterTests: XCTestCase {
         let sentence = "This is a sentence."
         let elevenSentences = Array(repeating: sentence, count: 11).joined(separator: " ")
         let result = WritingStyleFormatter.apply(style: .veryCasual, to: elevenSentences)
-        let expected = Array(repeating: sentence, count: 10).joined(separator: " ") + " This is a sentence"
-        XCTAssertEqual(result, expected)
+        XCTAssertEqual(result, String(elevenSentences.lowercased().dropLast()))
+    }
+
+    func testVeryCasualLowercasesEverything() {
+        let result = WritingStyleFormatter.apply(style: .veryCasual, to: "THIS IS A TEST. How Is It Going.")
+        XCTAssertEqual(result, "this is a test. how is it going")
     }
 
     func testCasualKeepsInteriorPeriodsAndDropsOnlyTheLast() {
@@ -64,7 +68,7 @@ final class WritingStyleFormatterTests: XCTestCase {
 
     func testVeryCasualDropsTrailingPeriodBeforeTrailingNewline() {
         let result = WritingStyleFormatter.apply(style: .veryCasual, to: "Message.\n")
-        XCTAssertEqual(result, "Message\n")
+        XCTAssertEqual(result, "message\n")
     }
 
     func testCasualCapCountsQuestionsAndExclamations() {

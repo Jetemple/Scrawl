@@ -20,8 +20,9 @@ public enum WritingStyleFormatter {
     /// Casual-style formatting, mimicking Wispr Flow's messaging behavior: only the trailing
     /// period goes, so interior sentence boundaries survive and the text still reads
     /// grammatically. `?` and `!` are always kept, as are ellipses and decimal points.
-    /// Casual bails out past 10 sentences (a long passage keeps formal punctuation);
-    /// Very Casual applies the same single strip with no length limit.
+    /// Casual bails out past 10 sentences (a long passage keeps formal punctuation).
+    /// Very Casual applies the same single strip with no length limit and lowercases everything,
+    /// matching how people actually type casual texts.
     public static func apply(style: WritingStyle, to text: String) -> String {
         switch style {
         case .formal:
@@ -32,7 +33,7 @@ public enum WritingStyleFormatter {
             }
             return dropTrailingPeriod(text)
         case .veryCasual:
-            return dropTrailingPeriod(text)
+            return dropTrailingPeriod(text).lowercased()
         }
     }
 
