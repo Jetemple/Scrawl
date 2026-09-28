@@ -4,6 +4,7 @@ import Foundation
 import ParakeetProvider
 import TranscriptHistoryStore
 import TranscriptionCore
+import WritingStyle
 
 enum TranscriptionServiceError: LocalizedError {
     case modelNotDownloaded
@@ -23,8 +24,24 @@ enum TranscriptionServiceError: LocalizedError {
 final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
     let history: TranscriptHistoryStoring
     private let provider = ParakeetTranscriptionProvider()
-    private let dictionary: DictionaryStoring
+    let dictionary: DictionaryStoring
     private let log: DiagnosticsLog
+
+    private let styleLock = NSLock()
+    private var storedWritingStyle: WritingStyle = .formal
+
+    var writingStyle: WritingStyle {
+        get {
+            styleLock.lock()
+            defer { styleLock.unlock() }
+            return storedWritingStyle
+        }
+        set {
+            styleLock.lock()
+            defer { styleLock.unlock() }
+            storedWritingStyle = newValue
+        }
+    }
 
     init(log: DiagnosticsLog = .shared) {
         let directory = URL.applicationSupportDirectory.appendingPathComponent("Scrawl", isDirectory: true)
@@ -74,7 +91,8 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         let startedAt = Date()
         do {
             let raw = try await rawTranscribe(audio.fileURL)
-            let text = dictionary.apply(to: raw)
+            let corrected = dictionary.apply(to: raw)
+            let text = WritingStyleFormatter.apply(style: writingStyle, to: corrected)
             let latencyMS = Int(Date().timeIntervalSince(startedAt) * 1000)
             try? history.add(TranscriptRecord(
                 id: UUID(),

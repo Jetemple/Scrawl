@@ -37,6 +37,8 @@ targets:
       - package: Scrawl
         product: DictionaryStore
       - package: Scrawl
+        product: WritingStyle
+      - package: Scrawl
         product: TranscriptHistoryStore
       - package: Scrawl
         product: SpeechBench
