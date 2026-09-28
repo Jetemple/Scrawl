@@ -115,7 +115,8 @@ final class BenchModel: ObservableObject {
             return
         }
         do {
-            try app.engine.beginCapture()
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("bench-\(UUID().uuidString).caf")
+            try app.engine.beginCapture(to: url)
             app.noteActivity()
             recordingPromptID = prompt.id
             status = nil

@@ -13,16 +13,27 @@ public struct CapturedAudio: Equatable, Sendable {
 /// The microphone as the host sees it. The iOS app implements it with `AVAudioEngine`.
 public protocol CaptureEngine: AnyObject {
     var isArmed: Bool { get }
-    func beginCapture() throws
-    /// Nil when nothing was recorded.
+    /// Records to exactly this file. The caller (the host) owns the URL's lifetime; the engine
+    /// never deletes it itself except inside `cancelCapture()`.
+    func beginCapture(to url: URL) throws
+    /// Nil when nothing was recorded. Does not delete the file; the host does that once it no
+    /// longer needs the audio (see `DictationTranscriber.keepsAudio(after:)`).
     func endCapture() -> CapturedAudio?
-    /// Discards any capture in progress. A no-op when not capturing.
+    /// Discards any capture in progress, deleting its file. A no-op when not capturing.
     func cancelCapture()
     func disarm()
 }
 
 public protocol DictationTranscriber: AnyObject {
     func transcribe(_ audio: CapturedAudio) async throws -> String
+    /// Whether the audio should be kept after this particular failure (so it can be retried),
+    /// or discarded (e.g. genuinely no speech, so a retry would fail the same way). Transcribers
+    /// that don't care can rely on the default, which keeps audio after every failure.
+    func keepsAudio(after error: Error) -> Bool
+}
+
+public extension DictationTranscriber {
+    func keepsAudio(after error: Error) -> Bool { true }
 }
 
 /// The container app's side of the bridge. Listens for keyboard signals, drives the capture
@@ -30,12 +41,22 @@ public protocol DictationTranscriber: AnyObject {
 /// whole phase machine is tested on the Mac with fakes.
 @MainActor
 public final class DictationHost {
+    public static let autoRetryLimit = 2
+
     public private(set) var state: BridgeState = .idle
     public private(set) var stopTask: Task<Void, Never>?
     public var onChange: ((BridgeState) -> Void)?
 
+    /// The clip id currently being recorded or transcribed, if any. `unfinishedClips()` excludes
+    /// this one: it isn't unfinished, it's in progress.
+    public private(set) var activeClipID: UUID?
+    /// Clip ids a recovery pass is actively retrying, so the app can show a spinner per row.
+    public private(set) var busyClips: Set<UUID> = []
+    public private(set) var isRecovering = false
+
     private let engine: CaptureEngine
     private let transcriber: DictationTranscriber
+    private let clips: PendingClips
     private let store: SharedStateStore
     private let mailbox: ResultMailbox
     private let signals: BridgeSignaling
@@ -46,6 +67,7 @@ public final class DictationHost {
     public init(
         engine: CaptureEngine,
         transcriber: DictationTranscriber,
+        clips: PendingClips,
         store: SharedStateStore,
         mailbox: ResultMailbox,
         signals: BridgeSignaling,
@@ -54,6 +76,7 @@ public final class DictationHost {
     ) {
         self.engine = engine
         self.transcriber = transcriber
+        self.clips = clips
         self.store = store
         self.mailbox = mailbox
         self.signals = signals
@@ -95,13 +118,19 @@ public final class DictationHost {
     public func startCapture() {
         guard state.phase == .armed, engine.isArmed, let request = store.readRequest() else { return }
         lastActivity = now()
+        let clip = PendingClip(
+            id: UUID(), requestID: request.id, createdAt: now(), duration: nil, attempts: 0, lastError: nil
+        )
         do {
-            try engine.beginCapture()
+            try clips.save(clip)
+            try engine.beginCapture(to: clips.audioURL(for: clip.id))
         } catch {
+            clips.remove(clip.id)
             deposit(requestID: request.id, text: nil, error: "Couldn't start recording: \(describe(error))")
             signals.post(.resultReady)
             return
         }
+        activeClipID = clip.id
         publish(phase: .capturing, requestID: request.id, captureStartedAt: now())
     }
 
@@ -110,24 +139,37 @@ public final class DictationHost {
     }
 
     public func stopCapture() async {
-        guard state.phase == .capturing, let requestID = state.requestID else { return }
+        guard state.phase == .capturing, let requestID = state.requestID, let clipID = activeClipID else { return }
         guard let audio = engine.endCapture() else {
+            clips.remove(clipID)
+            activeClipID = nil
             finish(requestID: requestID, text: nil, error: "No audio was captured.")
             return
         }
-        defer { try? FileManager.default.removeItem(at: audio.fileURL) }
+        if var clip = clips.clip(clipID) {
+            clip.duration = audio.duration
+            try? clips.save(clip)
+        }
         publish(phase: .transcribing, requestID: requestID)
-        do {
-            let text = try await transcriber.transcribe(audio)
+        let outcome = await transcribeClip(clipID, audio: audio, requestID: requestID)
+        activeClipID = nil
+        switch outcome {
+        case let .text(text):
             finish(requestID: requestID, text: text, error: nil)
-        } catch {
-            finish(requestID: requestID, text: nil, error: describe(error))
+        case let .failed(message, kept):
+            finish(requestID: requestID, text: nil, error: kept ? "\(message) Your words are saved in Scrawl." : message)
+        case .skipped:
+            finish(requestID: requestID, text: nil, error: "No audio was captured.")
         }
     }
 
     public func cancelCapture() {
         guard state.phase == .capturing else { return }
         engine.cancelCapture()
+        if let activeClipID {
+            clips.remove(activeClipID)
+        }
+        activeClipID = nil
         lastActivity = now()
         publish(phase: engine.isArmed ? .armed : .idle)
     }
@@ -145,16 +187,90 @@ public final class DictationHost {
         }
     }
 
+    /// Turns the mic off. A capture in progress keeps its audio (so it can be retried) instead of
+    /// discarding it the way `cancelCapture()` does; the deposited message says so.
     public func disarm(message: String? = nil) {
         let interruptedRequestID = state.phase == .capturing ? state.requestID : nil
-        engine.cancelCapture()
+        if state.phase == .capturing, let audio = engine.endCapture(), let clipID = activeClipID {
+            if var clip = clips.clip(clipID) {
+                clip.duration = audio.duration
+                try? clips.save(clip)
+            }
+        }
         engine.disarm()
+        activeClipID = nil
         if let interruptedRequestID {
-            deposit(requestID: interruptedRequestID, text: nil, error: message ?? "The mic was turned off.")
+            deposit(
+                requestID: interruptedRequestID,
+                text: nil,
+                error: (message ?? "The mic was turned off.") + " Your words are saved in Scrawl."
+            )
         }
         publish(phase: .idle, message: message)
         if interruptedRequestID != nil {
             signals.post(.resultReady)
+        }
+    }
+
+    /// Every clip that finished recording (or was mid-transcription) but never reached a final
+    /// result, excluding whichever clip is active right now.
+    public func unfinishedClips() -> [PendingClip] {
+        clips.all(now: now()).filter { $0.id != activeClipID }
+    }
+
+    /// Retries transcription for one unfinished clip. No-op if the clip's audio is missing or it
+    /// is already being retried.
+    public func retry(_ clip: PendingClip) async {
+        guard !busyClips.contains(clip.id) else { return }
+        let audioURL = clips.audioURL(for: clip.id)
+        guard FileManager.default.fileExists(atPath: audioURL.path) else {
+            clips.remove(clip.id)
+            return
+        }
+        busyClips.insert(clip.id)
+        defer { busyClips.remove(clip.id) }
+        let audio = CapturedAudio(fileURL: audioURL, duration: clip.duration ?? 0)
+        _ = await transcribeClip(clip.id, audio: audio, requestID: nil)
+    }
+
+    public func discardClip(_ clip: PendingClip) {
+        clips.remove(clip.id)
+    }
+
+    /// Retries every unfinished clip under `autoRetryLimit`, in order, oldest first. Called by the
+    /// app once the mic is idle or newly armed, never mid-capture.
+    public func recoverUnfinished() async -> [ClipOutcome] {
+        isRecovering = true
+        defer { isRecovering = false }
+        var outcomes: [ClipOutcome] = []
+        for clip in unfinishedClips() where clip.attempts < Self.autoRetryLimit {
+            await retry(clip)
+            if let latest = clips.clip(clip.id) {
+                outcomes.append(.failed(latest.lastError ?? "Still not transcribed.", kept: true))
+            } else {
+                outcomes.append(.skipped)
+            }
+        }
+        return outcomes
+    }
+
+    private func transcribeClip(_ clipID: UUID, audio: CapturedAudio, requestID: UUID?) async -> ClipOutcome {
+        do {
+            let text = try await transcriber.transcribe(audio)
+            clips.remove(clipID)
+            return .text(text)
+        } catch {
+            let keep = transcriber.keepsAudio(after: error)
+            let message = describe(error)
+            if keep, var clip = clips.clip(clipID) {
+                clip.attempts += 1
+                clip.lastError = message
+                try? clips.save(clip)
+            } else {
+                clips.remove(clipID)
+            }
+            _ = requestID
+            return .failed(message, kept: keep)
         }
     }
 
@@ -190,4 +306,11 @@ public final class DictationHost {
     private func describe(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? String(describing: error)
     }
+}
+
+/// The result of trying to turn one clip's audio into text.
+public enum ClipOutcome: Equatable, Sendable {
+    case text(String)
+    case failed(String, kept: Bool)
+    case skipped
 }

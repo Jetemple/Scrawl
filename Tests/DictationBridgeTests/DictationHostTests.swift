@@ -5,21 +5,31 @@ private final class FakeEngine: CaptureEngine {
     var isArmed = true
     var beginError: Error?
     var capturedAudio: CapturedAudio?
+    var recordedDuration: TimeInterval = 2.5
     private(set) var beginCount = 0
     private(set) var cancelCount = 0
     private(set) var disarmCount = 0
+    private(set) var lastBeginURL: URL?
 
-    func beginCapture() throws {
+    func beginCapture(to url: URL) throws {
         beginCount += 1
+        lastBeginURL = url
         if let beginError { throw beginError }
+        try? Data([0, 1, 2, 3]).write(to: url)
     }
 
     func endCapture() -> CapturedAudio? {
-        capturedAudio
+        guard let url = lastBeginURL, capturedAudio != nil || FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        return capturedAudio ?? CapturedAudio(fileURL: url, duration: recordedDuration)
     }
 
     func cancelCapture() {
         cancelCount += 1
+        if let lastBeginURL {
+            try? FileManager.default.removeItem(at: lastBeginURL)
+        }
     }
 
     func disarm() {
@@ -31,12 +41,17 @@ private final class FakeEngine: CaptureEngine {
 private final class FakeTranscriber: DictationTranscriber {
     var text = "hello world"
     var error: Error?
+    var keepsAudioOnFailure = true
     private(set) var fileExistedDuringTranscription: Bool?
 
     func transcribe(_ audio: CapturedAudio) async throws -> String {
         fileExistedDuringTranscription = FileManager.default.fileExists(atPath: audio.fileURL.path)
         if let error { throw error }
         return text
+    }
+
+    func keepsAudio(after error: Error) -> Bool {
+        keepsAudioOnFailure
     }
 }
 
@@ -67,7 +82,7 @@ private final class TestClock {
 
 private struct ModelExploded: LocalizedError {
     var errorDescription: String? {
-        "model exploded"
+        "Model exploded."
     }
 }
 
@@ -86,6 +101,7 @@ private final class Harness {
     let clock: TestClock
     let store: SharedStateStore
     let mailbox: ResultMailbox
+    let clips: PendingClips
     let host: DictationHost
 
     init() {
@@ -97,9 +113,11 @@ private final class Harness {
         let clock = TestClock()
         let store = SharedStateStore(directory: directory)
         let mailbox = ResultMailbox(directory: directory)
+        let clips = PendingClips(directory: directory.appendingPathComponent("pending", isDirectory: true))
         let host = DictationHost(
             engine: engine,
             transcriber: transcriber,
+            clips: clips,
             store: store,
             mailbox: mailbox,
             signals: signals,
@@ -112,6 +130,7 @@ private final class Harness {
         self.clock = clock
         self.store = store
         self.mailbox = mailbox
+        self.clips = clips
         self.host = host
         host.startListening()
         host.engineDidArm()
@@ -124,18 +143,12 @@ private final class Harness {
         return request
     }
 
-    func makeAudioFile() throws -> CapturedAudio {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent("capture-\(UUID().uuidString).caf")
-        try Data([0, 1, 2, 3]).write(to: url)
-        return CapturedAudio(fileURL: url, duration: 2.5)
-    }
-
+    /// Fires `startCapture` for a pending request and lets the fake engine "record" into
+    /// whatever file the host asked for.
     func startCaptureWithAudio() throws -> (request: BridgeRequest, audio: CapturedAudio) {
         let request = try issueRequest()
         signals.fire(.startCapture)
-        let audio = try makeAudioFile()
-        engine.capturedAudio = audio
+        let audio = CapturedAudio(fileURL: engine.lastBeginURL!, duration: 2.5)
         return (request, audio)
     }
 }
@@ -221,7 +234,7 @@ final class DictationHostTests: XCTestCase {
         XCTAssertEqual(h.mailbox.consume(requestID: request.id, now: h.clock.now)?.text, "hello world")
     }
 
-    func testTranscriptionFailureDepositsTheErrorAndStillDeletesTheAudio() async throws {
+    func testTranscriptionFailureKeepsTheAudioAndSaysSo() async throws {
         let h = makeHarness()
         h.transcriber.error = ModelExploded()
         let (request, audio) = try h.startCaptureWithAudio()
@@ -230,10 +243,25 @@ final class DictationHostTests: XCTestCase {
 
         let result = h.mailbox.consume(requestID: request.id, now: h.clock.now)
         XCTAssertNil(result?.text)
-        XCTAssertEqual(result?.errorMessage, "model exploded")
-        XCTAssertEqual(h.host.state.message, "model exploded")
+        XCTAssertEqual(result?.errorMessage, "Model exploded. Your words are saved in Scrawl.")
         XCTAssertEqual(h.host.state.phase, .armed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.fileURL.path), "kept for retry")
+        XCTAssertEqual(h.host.unfinishedClips().count, 1)
+        XCTAssertEqual(h.host.unfinishedClips().first?.attempts, 1)
+    }
+
+    func testTranscriptionFailureThatDoesNotKeepAudioDiscardsIt() async throws {
+        let h = makeHarness()
+        h.transcriber.error = ModelExploded()
+        h.transcriber.keepsAudioOnFailure = false
+        let (request, audio) = try h.startCaptureWithAudio()
+
+        await h.host.stopCapture()
+
+        let result = h.mailbox.consume(requestID: request.id, now: h.clock.now)
+        XCTAssertEqual(result?.errorMessage, "Model exploded.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: audio.fileURL.path))
+        XCTAssertEqual(h.host.unfinishedClips().count, 0)
     }
 
     func testMissingAudioDepositsAnError() async throws {
@@ -241,6 +269,7 @@ final class DictationHostTests: XCTestCase {
         let request = try h.issueRequest()
         h.signals.fire(.startCapture)
         h.engine.capturedAudio = nil
+        try? FileManager.default.removeItem(at: h.engine.lastBeginURL!)
 
         await h.host.stopCapture()
 
@@ -248,6 +277,7 @@ final class DictationHostTests: XCTestCase {
             h.mailbox.consume(requestID: request.id, now: h.clock.now)?.errorMessage,
             "No audio was captured."
         )
+        XCTAssertEqual(h.host.unfinishedClips().count, 0)
     }
 
     func testCancelReturnsToArmedWithoutAResult() throws {
@@ -315,20 +345,23 @@ final class DictationHostTests: XCTestCase {
         XCTAssertEqual(changes, 0)
     }
 
-    func testDisarmDuringCaptureDepositsAnError() throws {
+    func testDisarmDuringCaptureKeepsTheAudioAndSaysSo() throws {
         let h = makeHarness()
         let request = try h.issueRequest()
         h.signals.fire(.startCapture)
+        let audioURL = h.engine.lastBeginURL!
 
         h.host.disarm(message: "The mic was interrupted.")
 
         XCTAssertEqual(
             h.mailbox.consume(requestID: request.id, now: h.clock.now)?.errorMessage,
-            "The mic was interrupted."
+            "The mic was interrupted. Your words are saved in Scrawl."
         )
         XCTAssertEqual(h.host.state.phase, .idle)
-        XCTAssertEqual(h.engine.cancelCount, 1)
+        XCTAssertEqual(h.engine.cancelCount, 0, "disarm keeps audio, it does not cancel-and-delete")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audioURL.path))
         XCTAssertEqual(h.signals.posted.last, .resultReady)
+        XCTAssertEqual(h.host.unfinishedClips().count, 1)
     }
 
     func testLoadingPublishesAndHoldsStartUntilTheModelIsReady() throws {
@@ -367,6 +400,58 @@ final class DictationHostTests: XCTestCase {
 
         XCTAssertEqual(h.host.state.phase, .idle)
         XCTAssertEqual(h.engine.disarmCount, 1)
+    }
+
+    func testRetrySucceedsAndRemovesTheClip() async throws {
+        let h = makeHarness()
+        h.transcriber.error = ModelExploded()
+        let (_, audio) = try h.startCaptureWithAudio()
+        await h.host.stopCapture()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.fileURL.path))
+        h.transcriber.error = nil
+
+        let clip = try XCTUnwrap(h.host.unfinishedClips().first)
+        await h.host.retry(clip)
+
+        XCTAssertEqual(h.host.unfinishedClips().count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: audio.fileURL.path))
+    }
+
+    func testRecoverUnfinishedStopsAfterTheRetryLimit() async throws {
+        let h = makeHarness()
+        h.transcriber.error = ModelExploded()
+        _ = try h.startCaptureWithAudio()
+        await h.host.stopCapture()
+        XCTAssertEqual(h.host.unfinishedClips().first?.attempts, 1)
+
+        let outcomes1 = await h.host.recoverUnfinished()
+        XCTAssertEqual(outcomes1.count, 1)
+        XCTAssertEqual(h.host.unfinishedClips().first?.attempts, 2)
+
+        let outcomes2 = await h.host.recoverUnfinished()
+        XCTAssertEqual(outcomes2.count, 0, "attempts has reached autoRetryLimit")
+    }
+
+    func testDiscardClipRemovesItWithoutTranscribing() async throws {
+        let h = makeHarness()
+        h.transcriber.error = ModelExploded()
+        let (_, audio) = try h.startCaptureWithAudio()
+        await h.host.stopCapture()
+        let clip = try XCTUnwrap(h.host.unfinishedClips().first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.fileURL.path))
+
+        h.host.discardClip(clip)
+
+        XCTAssertEqual(h.host.unfinishedClips().count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: audio.fileURL.path))
+    }
+
+    func testUnfinishedClipsExcludesTheActiveOne() throws {
+        let h = makeHarness()
+        try h.issueRequest()
+        h.signals.fire(.startCapture)
+
+        XCTAssertEqual(h.host.unfinishedClips().count, 0, "still recording, not unfinished yet")
     }
 
     func testNoteActivityPostponesIdleDisarm() {

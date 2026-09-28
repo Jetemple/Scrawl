@@ -254,7 +254,7 @@ final class KeyboardClientTests: XCTestCase {
         XCTAssertNil(h.client.pendingRequestID)
     }
 
-    func testHidingMidRecordingCancelsIt() throws {
+    func testHidingMidRecordingStopsItSoTheWordsReachRecent() throws {
         let h = try makeHarness()
         _ = try h.tapToStart()
 

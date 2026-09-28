@@ -61,6 +61,14 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         }
     }
 
+    /// Keep the audio for a retry unless the failure was "no speech": a re-run of the same clip
+    /// would just fail the same way.
+    func keepsAudio(after error: Error) -> Bool {
+        guard let serviceError = error as? TranscriptionServiceError else { return true }
+        if case .noSpeech = serviceError { return false }
+        return true
+    }
+
     func transcribe(_ audio: CapturedAudio) async throws -> String {
         guard isModelReady else { throw TranscriptionServiceError.modelNotDownloaded }
         let startedAt = Date()

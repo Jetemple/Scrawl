@@ -58,11 +58,11 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
         log.record("armed", ["route": routeDescription()])
     }
 
-    func beginCapture() throws {
+    /// Records to exactly the file the host gives it (a `PendingClips` audio URL).
+    func beginCapture(to url: URL) throws {
         guard isArmed else { throw HotMicError.notArmed }
         guard !hasSink() else { throw HotMicError.busy }
         let format = engine.inputNode.outputFormat(forBus: 0)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString).caf")
         let file = try AVAudioFile(
             forWriting: url,
             settings: format.settings,

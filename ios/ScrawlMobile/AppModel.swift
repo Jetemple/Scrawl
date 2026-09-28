@@ -56,9 +56,14 @@ final class AppModel: ObservableObject {
         self.signals = signals
         modelState = transcription.isModelReady ? .ready : .missing
         history = transcription.history.records()
+        let clipsDirectory = URL.applicationSupportDirectory
+            .appendingPathComponent("Scrawl", isDirectory: true)
+            .appendingPathComponent("pending", isDirectory: true)
+        let clips = PendingClips(directory: clipsDirectory)
         host = DictationHost(
             engine: engine,
             transcriber: transcription,
+            clips: clips,
             store: store,
             mailbox: mailbox,
             signals: signals
