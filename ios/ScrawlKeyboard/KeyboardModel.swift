@@ -11,6 +11,8 @@ final class KeyboardModel: ObservableObject {
     private(set) weak var controller: UIInputViewController?
     private let client: KeyboardClient
     private var poll: Timer?
+    private var deleteTimer: Timer?
+    private var deletePressedAt: Date?
 
     init(controller: UIInputViewController) {
         self.controller = controller
@@ -34,6 +36,7 @@ final class KeyboardModel: ObservableObject {
     func becameHidden() {
         poll?.invalidate()
         poll = nil
+        releaseDelete()
         client.becameHidden()
         sync()
     }
@@ -81,6 +84,44 @@ final class KeyboardModel: ObservableObject {
 
     func deleteBackward() {
         controller?.textDocumentProxy.deleteBackward()
+    }
+
+    func pressDelete() {
+        releaseDelete()
+        deletePressedAt = Date()
+        deleteBackward()
+        scheduleNextDelete(after: DeleteRepeat.initialDelay)
+    }
+
+    func releaseDelete() {
+        deleteTimer?.invalidate()
+        deleteTimer = nil
+        deletePressedAt = nil
+    }
+
+    private func scheduleNextDelete(after interval: TimeInterval) {
+        deleteTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.repeatDelete() }
+        }
+        if let deleteTimer {
+            RunLoop.main.add(deleteTimer, forMode: .common)
+        }
+    }
+
+    private func repeatDelete() {
+        guard let pressedAt = deletePressedAt else { return }
+        let heldFor = Date().timeIntervalSince(pressedAt)
+        let step = DeleteRepeat.step(heldFor: heldFor)
+        switch step.unit {
+        case .character:
+            deleteBackward()
+        case .word:
+            let count = WordDeletion.count(before: controller?.textDocumentProxy.documentContextBeforeInput)
+            for _ in 0..<count {
+                deleteBackward()
+            }
+        }
+        scheduleNextDelete(after: step.next)
     }
 
     private func sync() {

@@ -46,7 +46,7 @@ struct KeyboardView: View {
                 KeyButton(fill: KeyStyle.keyFill, action: model.insertSpace) {
                     Text("space")
                 }
-                KeyButton(fill: KeyStyle.functionFill, action: model.deleteBackward) {
+                PressKey(fill: KeyStyle.functionFill, onPress: model.pressDelete, onRelease: model.releaseDelete) {
                     Image(systemName: "delete.left")
                 }
                 .frame(width: 60)
@@ -178,6 +178,25 @@ private struct MicButton: View {
         case .capturing: "Stop dictation"
         case .transcribing: "Transcribing"
         }
+    }
+}
+
+/// Like `KeyButton`, but reports press and release separately for autorepeat (delete). Treats an
+/// abandoned touch (finger dragged off) the same as a release, so a repeat never gets stuck on.
+private struct PressKey<Label: View>: View {
+    let fill: Color
+    let onPress: () -> Void
+    let onRelease: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        label()
+            .font(.body)
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(fill, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+            .overlay(TouchKey(onPress: onPress, onRelease: onRelease, onAbandon: onRelease))
     }
 }
 
