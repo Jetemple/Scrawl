@@ -480,6 +480,26 @@ final class DictationHostTests: XCTestCase {
         XCTAssertEqual(h.host.state.phase, .idle)
     }
 
+    func testDisarmSignalTurnsTheMicOff() {
+        let h = makeHarness()
+
+        h.signals.fire(.disarm)
+
+        XCTAssertEqual(h.host.state.phase, .idle)
+        XCTAssertEqual(h.host.state.message, "Mic turned off.")
+        XCTAssertEqual(h.engine.disarmCount, 1)
+    }
+
+    func testDisarmSignalWhenAlreadyIdleDoesNothing() {
+        let h = makeHarness()
+        h.host.disarm()
+
+        h.signals.fire(.disarm)
+
+        XCTAssertEqual(h.engine.disarmCount, 1)
+        XCTAssertNil(h.host.state.message)
+    }
+
     func testIdleDeadlineFollowsActivityOnlyWhileArmed() throws {
         let h = makeHarness()
         XCTAssertEqual(h.host.idleDeadline, h.clock.now.addingTimeInterval(180))

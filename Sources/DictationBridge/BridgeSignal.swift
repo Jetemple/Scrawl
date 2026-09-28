@@ -9,6 +9,8 @@ public enum BridgeSignal: String, CaseIterable, Sendable {
     case cancelCapture
     case stateChanged
     case resultReady
+    /// Posted by the Live Activity's Turn Off button, from whichever process iOS runs it in.
+    case disarm
 
     public func notificationName(namespace: String) -> String {
         "\(namespace).\(rawValue)"

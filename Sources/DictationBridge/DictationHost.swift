@@ -99,6 +99,12 @@ public final class DictationHost {
         signals.observe(.cancelCapture) { [weak self] in
             MainActor.assumeIsolated { self?.cancelCapture() }
         }
+        signals.observe(.disarm) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.state.phase != .idle else { return }
+                self.disarm(message: "Mic turned off.")
+            }
+        }
     }
 
     public func engineDidArm() {
