@@ -35,6 +35,8 @@ final class AppModel: ObservableObject {
     private var armTask: Task<Void, Never>?
     private var warmTask: Task<Void, Never>?
     private var armingFromKeyboard = false
+    private var returnPending = false
+    private var returnTo: String?
     private var started = false
 
     init() {
@@ -125,25 +127,49 @@ final class AppModel: ObservableObject {
 
     func handle(url: URL) {
         start()
-        guard url.scheme == BridgeConstants.urlScheme, url.host == BridgeConstants.armHost else { return }
-        log.record("armRequested", ["source": "keyboard"])
+        guard ArmLink.isArm(url) else { return }
+        returnTo = ArmLink.returnBundleID(in: url)
+        returnPending = true
+        log.record("armRequested", [
+            "source": "keyboard",
+            "returnTo": returnTo ?? "none",
+            "via": ArmLink.via(in: url) ?? "none",
+            "breadcrumb": AppSwitcher.breadcrumbBundleID() ?? "none",
+        ])
         armingFromKeyboard = true
         Task {
             await arm()
             armingFromKeyboard = false
+            returnPending = false
             justArmedFromKeyboard = engine.isArmed && UIApplication.shared.applicationState == .active
         }
+    }
+
+    /// Bounces back to whatever app requested the mic. Called as soon as the app is visible and
+    /// the mic is armed, so Jack does not have to tap the breadcrumb himself. A no-op once a
+    /// return has already happened or been given up on for this arm.
+    func returnToKeyboardApp() {
+        guard returnPending, engine.isArmed else { return }
+        returnPending = false
+        if let route = AppSwitcher.returnToPreviousApp(fallbackBundleID: returnTo) {
+            log.record("returned", ["route": route.rawValue])
+        } else {
+            log.record("returnFailed")
+        }
+        returnTo = nil
     }
 
     func arm() async {
         // A second tap while loading joins the in-flight arming instead of doubling it.
         if let armTask {
+            returnToKeyboardApp()
             await armTask.value
             return
         }
         errorMessage = nil
         guard !engine.isArmed else {
             host.noteActivity()
+            returnToKeyboardApp()
             return
         }
         guard transcription.isModelReady else {
@@ -167,6 +193,7 @@ final class AppModel: ObservableObject {
                 return
             }
             host.engineIsLoading()
+            returnToKeyboardApp()
             // A cold model load takes ~20 s. The host stays loading (keyboard queues the tap
             // and shows "Loading model...") until the model answers, so no dictation can start
             // before Parakeet is ready.

@@ -38,12 +38,19 @@ final class KeyboardModel: ObservableObject {
         sync()
     }
 
+    private func armURL() -> URL {
+        guard let controller else { return BridgeConstants.armURL }
+        let host = HostApp.lookUp(from: controller)
+        return ArmLink.url(returnTo: host.bundleID, via: host.via)
+    }
+
     func tapMic(openURL: OpenURLAction) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         guard client.tapMic() == .openApp else { return }
-        openURL(BridgeConstants.armURL) { [weak self] accepted in
+        let url = armURL()
+        openURL(url) { [weak self] accepted in
             guard let self, !accepted else { return }
-            if let controller, AppLauncher.open(BridgeConstants.armURL, from: controller) { return }
+            if let controller, AppLauncher.open(url, from: controller) { return }
             client.appDidNotOpen()
         }
     }
