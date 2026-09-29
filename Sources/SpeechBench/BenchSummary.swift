@@ -100,12 +100,15 @@ public struct BenchReport: Codable, Equatable, Sendable {
     public var samples: [BenchSample]
     public var summaries: [EngineSummary]
     public var categories: [CategorySummary]
+    /// Milliseconds to a loaded provider per engine.
+    public var engineLoadMS: [String: Int]
 
-    public init(createdAt: Date, samples: [BenchSample]) {
+    public init(createdAt: Date, samples: [BenchSample], engineLoadMS: [String: Int] = [:]) {
         self.createdAt = createdAt
         self.samples = samples
         summaries = BenchSummary.summarize(samples)
         categories = BenchSummary.byCategory(samples)
+        self.engineLoadMS = engineLoadMS
     }
 
     /// Rebuilds the summaries from the samples, so a results file written before a summary
@@ -116,5 +119,6 @@ public struct BenchReport: Codable, Equatable, Sendable {
             createdAt: container.decode(Date.self, forKey: .createdAt),
             samples: container.decode([BenchSample].self, forKey: .samples)
         )
+        engineLoadMS = try container.decodeIfPresent([String: Int].self, forKey: .engineLoadMS) ?? [:]
     }
 }

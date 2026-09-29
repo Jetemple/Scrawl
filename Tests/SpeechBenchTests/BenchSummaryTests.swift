@@ -73,4 +73,23 @@ final class BenchSummaryTests: XCTestCase {
         XCTAssertEqual(report.summaries.map(\.engine), ["parakeet"])
         XCTAssertEqual(report.categories, [CategorySummary(category: .everyday, engine: "parakeet", samples: 1, meanWER: 0.25)])
     }
+
+    func testReportRoundTripsEngineLoadMS() throws {
+        let report = BenchReport(
+            createdAt: Date(timeIntervalSince1970: 0),
+            samples: [],
+            engineLoadMS: ["parakeet-v3": 1200]
+        )
+        let data = try JSONEncoder().encode(report)
+        let decoded = try JSONDecoder().decode(BenchReport.self, from: data)
+        XCTAssertEqual(decoded.engineLoadMS, ["parakeet-v3": 1200])
+    }
+
+    func testOldReportsDecodeWithoutEngineLoadMS() throws {
+        let json = #"""
+        {"createdAt": 0, "summaries": [], "categories": [], "samples": []}
+        """#
+        let report = try JSONDecoder().decode(BenchReport.self, from: Data(json.utf8))
+        XCTAssertEqual(report.engineLoadMS, [:])
+    }
 }

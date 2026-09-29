@@ -2,6 +2,7 @@ import AVFoundation
 import DictationBridge
 import Foundation
 import SpeechBench
+import TranscriptionCore
 
 /// Records the bake-off prompts through the hot mic, runs every engine on the same clips, and
 /// writes `Documents/bench/results.json`. Clips stay until Jack deletes them.
@@ -73,6 +74,7 @@ final class BenchModel: ObservableObject {
         }
         // An engine that can't load is skipped, and the other engines' results are still saved.
         var skipped: [String] = []
+        var engineLoadMS: [String: Int] = [:]
 
         status = "Loading Apple's on-device recognizer…"
         do {
@@ -98,7 +100,67 @@ final class BenchModel: ObservableObject {
             skipped.append("WhisperKit skipped: \(error.localizedDescription)")
         }
 
-        save(BenchReport(createdAt: Date(), samples: samples), skipped: skipped)
+        await enginePass(
+            id: TranscriptionModelID.parakeetUltra,
+            label: "Ultra",
+            clips: clips,
+            using: app,
+            samples: &samples,
+            skipped: &skipped,
+            engineLoadMS: &engineLoadMS
+        )
+        await enginePass(
+            id: TranscriptionModelID.moonshineMedium,
+            label: "Moonshine",
+            clips: clips,
+            using: app,
+            samples: &samples,
+            skipped: &skipped,
+            engineLoadMS: &engineLoadMS
+        )
+        await enginePass(
+            id: TranscriptionModelID.parakeetTDT110M,
+            label: "110M",
+            clips: clips,
+            using: app,
+            samples: &samples,
+            skipped: &skipped,
+            engineLoadMS: &engineLoadMS
+        )
+
+        save(
+            BenchReport(createdAt: Date(), samples: samples, engineLoadMS: engineLoadMS),
+            skipped: skipped
+        )
+    }
+
+    /// One picker-provider pass: an undownloaded engine is skipped with directions instead
+    /// of silently downloading hundreds of megabytes mid-benchmark.
+    private func enginePass(
+        id: String,
+        label: String,
+        clips: [BenchPrompt],
+        using app: AppModel,
+        samples: inout [BenchSample],
+        skipped: inout [String],
+        engineLoadMS: inout [String: Int]
+    ) async {
+        guard app.transcription.isEngineReady(id) else {
+            skipped.append("\(label) skipped: download it in Settings first.")
+            return
+        }
+        status = "Loading \(label)…"
+        do {
+            let loadStartedAt = Date()
+            // One untimed pass, so first-call setup doesn't count against the engine.
+            _ = try await app.transcription.rawTranscribe(clipURL(clips[0].id), modelID: id)
+            engineLoadMS[id] = Int(Date().timeIntervalSince(loadStartedAt) * 1000)
+            samples += await pass(id, label: label, clips: clips) { url in
+                try await app.transcription.rawTranscribe(url, modelID: id)
+            }
+        } catch {
+            skipped.append("\(label) skipped: \(error.localizedDescription)")
+        }
     }
 
     private var reportURL: URL {
