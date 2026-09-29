@@ -253,6 +253,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
         init(version: AsrModelVersion) {
             self.version = version
         }
+
         private var idleOffloadSeconds: TimeInterval?
         private var idleTask: Task<Void, Never>?
         private var activityGeneration: UInt64 = 0

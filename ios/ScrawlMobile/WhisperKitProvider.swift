@@ -18,21 +18,21 @@ final class WhisperKitTranscriptionProvider: TranscriptionCore.ModelRetainingTra
         )
     }
 
-    func warmUp(modelID: String, language _: String) async {
+    func warmUp(modelID _: String, language _: String) async {
         _ = try? await loadedEngine()
     }
 
     func prepareModel(
-        modelID: String,
+        modelID _: String,
         language _: String,
-        progressHandler: TranscriptionCore.ModelPreparationProgressHandler?
+        progressHandler _: TranscriptionCore.ModelPreparationProgressHandler?
     ) async throws {
         _ = try await loadedEngine()
     }
 
-    func setIdleOffloadSeconds(_ seconds: TimeInterval?) async {}
+    func setIdleOffloadSeconds(_: TimeInterval?) async {}
 
-    func shutdown(modelID: String) async {
+    func shutdown(modelID _: String) async {
         await shutdown()
     }
 

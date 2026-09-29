@@ -3,9 +3,16 @@ import XCTest
 
 private final class StubProvider: TranscriptionProvider, @unchecked Sendable {
     let text: String
-    init(text: String) { self.text = text }
+
+    init(text: String) {
+        self.text = text
+    }
+
     func transcribe(_ request: TranscriptionRequest) async throws -> TranscriptionResult {
-        TranscriptionResult(text: "\(text):\(request.modelID)", latencyMS: 1)
+        TranscriptionResult(
+            text: "\(text):\(request.modelID)",
+            latencyMS: 1
+        )
     }
 }
 

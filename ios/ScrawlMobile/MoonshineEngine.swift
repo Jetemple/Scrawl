@@ -87,21 +87,21 @@ final class MoonshineEngine: @unchecked Sendable {
             )
         }
 
-        func warmUp(modelID: String, language _: String) async {
+        func warmUp(modelID _: String, language _: String) async {
             _ = try? await loadedEngine()
         }
 
         func prepareModel(
-            modelID: String,
+            modelID _: String,
             language _: String,
-            progressHandler: ModelPreparationProgressHandler?
+            progressHandler _: ModelPreparationProgressHandler?
         ) async throws {
             _ = try await loadedEngine()
         }
 
-        func setIdleOffloadSeconds(_ seconds: TimeInterval?) async {}
+        func setIdleOffloadSeconds(_: TimeInterval?) async {}
 
-        func shutdown(modelID: String) async {
+        func shutdown(modelID _: String) async {
             await shutdown()
         }
 
@@ -155,9 +155,9 @@ final class MoonshineEngine: @unchecked Sendable {
         guard let channels = buffer.floatChannelData else { throw MoonshineEngineError.unreadableAudio }
         let channelCount = Int(buffer.format.channelCount)
         var mono = [Float](repeating: 0, count: Int(buffer.frameLength))
-        for i in 0 ..< mono.count {
+        for i in 0..<mono.count {
             var sum: Float = 0
-            for c in 0 ..< channelCount {
+            for c in 0..<channelCount {
                 sum += channels[c][i]
             }
             mono[i] = sum / Float(channelCount)

@@ -416,14 +416,16 @@ final class AppModel: ObservableObject {
     }
 
     func downloadEngine(_ modelID: String) async {
-        if case .downloading = engineStates[modelID] { return }
+        if case .downloading = engineStates[modelID] {
+            return
+        }
         engineStates[modelID] = .downloading(nil)
         log.record("modelDownloadStarted", ["engine": modelID])
         do {
             try await transcription.prepareEngine(modelID) { fraction in
                 Task { @MainActor [weak self] in
-                    guard let self, case .downloading = self.engineStates[modelID] else { return }
-                    self.engineStates[modelID] = .downloading(fraction)
+                    guard let self, case .downloading = engineStates[modelID] else { return }
+                    engineStates[modelID] = .downloading(fraction)
                 }
             }
             if transcription.isEngineReady(modelID) {
