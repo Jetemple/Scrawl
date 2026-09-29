@@ -5,10 +5,88 @@ import TranscriptionCore
     import FluidAudio
 #endif
 
+/// Parakeet model behind an engine ID. Ultra and the 110M hybrid share the v3 decode
+/// contract through their own FluidAudio versions.
+enum ParakeetModel: Sendable {
+    case v3
+    case ultra
+    case tdt110M
+
+    init?(modelID: String) {
+        switch modelID {
+        case TranscriptionModelID.parakeetV3: self = .v3
+        case TranscriptionModelID.parakeetUltra: self = .ultra
+        case TranscriptionModelID.parakeetTDT110M: self = .tdt110M
+        default: return nil
+        }
+    }
+
+    #if arch(arm64)
+        var version: AsrModelVersion {
+            switch self {
+            case .v3: .v3
+            case .ultra: .ultra
+            case .tdt110M: .tdtCtc110m
+            }
+        }
+
+        var repo: Repo {
+            switch self {
+            case .v3: .parakeetV3
+            case .ultra: .parakeetUltra
+            case .tdt110M: .parakeetTdtCtc110m
+            }
+        }
+    #endif
+}
+
 public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionProvider, @unchecked Sendable {
     #if arch(arm64)
-        private let session = ParakeetModelSession()
+        private var sessions: [String: ParakeetModelSession] = [:]
+        private let sessionsLock = NSLock()
+
+        private func session(for modelID: String) -> ParakeetModelSession? {
+            guard let model = ParakeetModel(modelID: modelID) else { return nil }
+            sessionsLock.lock()
+            defer { sessionsLock.unlock() }
+            if let existing = sessions[modelID] {
+                return existing
+            }
+            let created = ParakeetModelSession(version: model.version)
+            sessions[modelID] = created
+            return created
+        }
+
+        private func snapshotSessions() -> [String: ParakeetModelSession] {
+            sessionsLock.lock()
+            defer { sessionsLock.unlock() }
+            return sessions
+        }
+
+        private func removeSession(for modelID: String) -> ParakeetModelSession? {
+            sessionsLock.lock()
+            defer { sessionsLock.unlock() }
+            return sessions.removeValue(forKey: modelID)
+        }
+
+        private func removeAllSessions() -> [ParakeetModelSession] {
+            sessionsLock.lock()
+            defer { sessionsLock.unlock() }
+            let all = Array(sessions.values)
+            sessions.removeAll()
+            return all
+        }
     #endif
+
+    /// Cache directory for a Parakeet engine ID, or nil for non-Parakeet engines.
+    public static func cacheURL(for modelID: String) -> URL? {
+        #if arch(arm64)
+            guard let model = ParakeetModel(modelID: modelID) else { return nil }
+            return ParakeetModelSession.cacheDirectory(for: model.version)
+        #else
+            return nil
+        #endif
+    }
 
     public init() {}
 
@@ -24,6 +102,9 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
             let samples = try AudioConverter().resampleAudioFile(request.audioFileURL)
             guard !AudioEnergyGate.isSilent(samples) else {
                 throw TranscriptionError.noSpeechDetected
+            }
+            guard let session = session(for: request.modelID) else {
+                throw TranscriptionError.providerUnavailable
             }
             let text = try await session.transcribe(samples: samples) {
                 request.progressHandler?(
@@ -49,7 +130,7 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
 
     public func warmUp(modelID: String, language _: String) async {
         #if arch(arm64)
-            guard modelID == TranscriptionModelID.parakeetV3 else { return }
+            guard let session = session(for: modelID) else { return }
             try? await session.warmUp(progressHandler: nil)
         #endif
     }
@@ -60,7 +141,7 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
         progressHandler: ModelPreparationProgressHandler?
     ) async throws {
         #if arch(arm64)
-            guard modelID == TranscriptionModelID.parakeetV3 else { return }
+            guard let session = session(for: modelID) else { return }
             try await session.warmUp(progressHandler: progressHandler)
         #else
             throw TranscriptionError.providerUnavailable
@@ -69,24 +150,37 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
 
     public func setIdleOffloadSeconds(_ seconds: TimeInterval?) async {
         #if arch(arm64)
-            await session.setIdleOffloadSeconds(seconds)
+            for session in snapshotSessions().values {
+                await session.setIdleOffloadSeconds(seconds)
+            }
         #endif
     }
 
     public func shutdown(modelID: String) async {
-        guard modelID == TranscriptionModelID.parakeetV3 else { return }
-        await shutdown()
+        #if arch(arm64)
+            await removeSession(for: modelID)?.shutdown()
+        #endif
     }
 
     public func shutdown() async {
         #if arch(arm64)
-            await session.shutdown()
+            for session in removeAllSessions() {
+                await session.shutdown()
+            }
         #endif
     }
 
     public func deleteCachedParakeetV3Model() async throws -> ParakeetModelCacheDeletionResult {
+        try await deleteCachedModel(for: TranscriptionModelID.parakeetV3)
+    }
+
+    public func deleteCachedModel(for modelID: String) async throws -> ParakeetModelCacheDeletionResult {
         #if arch(arm64)
-            return try await session.deleteModelCache()
+            guard let model = ParakeetModel(modelID: modelID) else {
+                return ParakeetModelCacheDeletionResult(sizeBytes: nil)
+            }
+            await shutdown(modelID: modelID)
+            return try ParakeetModelSession.deleteCache(version: model.version, repo: model.repo)
         #else
             return ParakeetModelCacheDeletionResult(sizeBytes: nil)
         #endif
@@ -135,19 +229,24 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
 
 #if arch(arm64)
     private actor ParakeetModelSession {
+        private let version: AsrModelVersion
         private var asrManager: AsrManager?
+
+        init(version: AsrModelVersion) {
+            self.version = version
+        }
         private var idleOffloadSeconds: TimeInterval?
         private var idleTask: Task<Void, Never>?
         private var activityGeneration: UInt64 = 0
         private var inFlightTranscriptions = 0
 
         func warmUp(progressHandler: ModelPreparationProgressHandler?) async throws {
-            _ = try await loadManager(progressHandler: progressHandler)
+            _ = try await loadManager(version: version, progressHandler: progressHandler)
             scheduleOffload()
         }
 
         func transcribe(samples: [Float], didLoadModel: @Sendable () -> Void) async throws -> String {
-            let manager = try await loadManager(progressHandler: nil)
+            let manager = try await loadManager(version: version, progressHandler: nil)
             didLoadModel()
 
             inFlightTranscriptions += 1
@@ -178,28 +277,47 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             activityGeneration &+= 1
         }
 
-        func deleteModelCache() throws -> ParakeetModelCacheDeletionResult {
-            shutdown()
-            return try Self.deleteParakeetV3Cache()
+        static func cacheDirectory(for version: AsrModelVersion) -> URL {
+            if version == .v3 {
+                return parakeetV3CacheURL
+            }
+            return AsrModels.defaultCacheDirectory(for: version)
+        }
+
+        static func cacheExists(version: AsrModelVersion) -> Bool {
+            FileManager.default.fileExists(atPath: cacheDirectory(for: version).path)
+        }
+
+        static func cacheIsComplete(version: AsrModelVersion) -> Bool {
+            AsrModels.modelsExist(at: cacheDirectory(for: version), version: version)
+        }
+
+        static func cacheSizeBytes(version: AsrModelVersion) -> Int64? {
+            directorySizeBytes(at: cacheDirectory(for: version))
         }
 
         static func parakeetV3CacheExists() -> Bool {
-            FileManager.default.fileExists(atPath: parakeetV3CacheURL.path)
+            cacheExists(version: .v3)
         }
 
         static func parakeetV3CacheIsComplete() -> Bool {
-            AsrModels.modelsExist(at: parakeetV3CacheURL, version: .v3)
+            cacheIsComplete(version: .v3)
         }
 
         static func parakeetV3CacheSizeBytes() -> Int64? {
-            directorySizeBytes(at: parakeetV3CacheURL)
+            cacheSizeBytes(version: .v3)
         }
 
         static func deleteParakeetV3Cache() throws -> ParakeetModelCacheDeletionResult {
-            let sizeBytes = parakeetV3CacheSizeBytes()
-            ModelHub.clearCache(for: .parakeetV3, directory: fluidAudioModelsDirectory)
-            if FileManager.default.fileExists(atPath: parakeetV3CacheURL.path) {
-                try FileManager.default.removeItem(at: parakeetV3CacheURL)
+            try deleteCache(version: .v3, repo: .parakeetV3)
+        }
+
+        static func deleteCache(version: AsrModelVersion, repo: Repo) throws -> ParakeetModelCacheDeletionResult {
+            let directory = cacheDirectory(for: version)
+            let sizeBytes = directorySizeBytes(at: directory)
+            ModelHub.clearCache(for: repo, directory: fluidAudioModelsDirectory)
+            if FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.removeItem(at: directory)
             }
             return ParakeetModelCacheDeletionResult(sizeBytes: sizeBytes)
         }
@@ -241,7 +359,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             return total
         }
 
-        private func loadManager(progressHandler: ModelPreparationProgressHandler?) async throws -> AsrManager {
+        private func loadManager(version: AsrModelVersion, progressHandler: ModelPreparationProgressHandler?) async throws -> AsrManager {
             if let asrManager {
                 return asrManager
             }
@@ -255,7 +373,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             }
 
             let models = try await AsrModels.downloadAndLoad(
-                version: .v3,
+                version: version,
                 progressHandler: fluidProgressHandler
             )
             let manager = AsrManager(config: .default)
