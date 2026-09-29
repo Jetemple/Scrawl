@@ -98,6 +98,7 @@ final class AppModel: ObservableObject {
     private var terminationObservers: [NSObjectProtocol] = []
     private var armAttemptGeneration = ArmAttemptGeneration()
     private var armTask: Task<Void, Never>?
+    private var controlArmTask: Task<Void, Never>?
     private var warmTask: Task<Void, Never>?
     private var armingFromKeyboard = false
     private var returnPending = false
@@ -317,6 +318,39 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The Action Button and Control Center path, run by `ArmMicIntent` with Scrawl in the
+    /// background. Returns as soon as the mic is on, even while the model loads, so the intent
+    /// finishes well inside its time budget; the Live Activity shows the rest.
+    func armFromControl() async throws {
+        start()
+        log.record("armRequested", ["source": "control"])
+        errorMessage = nil
+        guard !engine.isArmed else {
+            host.noteActivity()
+            return
+        }
+        let attempt = armAttemptGeneration.current
+        if controlArmTask == nil {
+            controlArmTask = Task { [weak self] in
+                guard let self, self.armAttemptGeneration.isCurrent(attempt) else { return }
+                await self.arm()
+                if self.armAttemptGeneration.isCurrent(attempt) {
+                    self.controlArmTask = nil
+                }
+            }
+        }
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard armAttemptGeneration.isCurrent(attempt) else {
+                throw MicIntentError.failed("Scrawl closed before the mic turned on. Try again.")
+            }
+            if engine.isArmed { return }
+            if let errorMessage { throw MicIntentError.failed(errorMessage) }
+        }
+        log.record("armFailed", ["error": "controlTimeout"])
+        throw MicIntentError.failed("The mic didn't turn on. Open Scrawl and try again.")
+    }
+
     func disarm() {
         host.disarm()
     }
@@ -497,6 +531,8 @@ final class AppModel: ObservableObject {
         isArming = false
         armTask?.cancel()
         armTask = nil
+        controlArmTask?.cancel()
+        controlArmTask = nil
     }
 
     /// Called on every host change and every 1 s tick. The controller dedupes, so this only

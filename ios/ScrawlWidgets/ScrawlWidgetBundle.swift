@@ -5,5 +5,6 @@ import WidgetKit
 struct ScrawlWidgetBundle: WidgetBundle {
     var body: some Widget {
         ScrawlLiveActivity()
+        ArmMicControl()
     }
 }
