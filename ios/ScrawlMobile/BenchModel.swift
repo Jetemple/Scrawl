@@ -13,6 +13,7 @@ final class BenchModel: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var status: String?
     @Published private(set) var report: BenchReport?
+    private var startingMic = false
 
     private let directory = URL.documentsDirectory.appendingPathComponent("bench", isDirectory: true)
 
@@ -34,7 +35,22 @@ final class BenchModel: ObservableObject {
         if recordingPromptID == prompt.id {
             finishRecording(prompt, using: app)
         } else if recordingPromptID == nil, !running {
-            startRecording(prompt, using: app)
+            if app.phase == .armed {
+                startRecording(prompt, using: app)
+            } else if !startingMic {
+                // Taps must always do something visible: arm first, then record.
+                startingMic = true
+                status = "Starting the mic…"
+                Task {
+                    await app.arm()
+                    startingMic = false
+                    if app.phase == .armed {
+                        startRecording(prompt, using: app)
+                    } else {
+                        status = "Couldn't start the mic. Turn it on, then tap a prompt."
+                    }
+                }
+            }
         }
     }
 
