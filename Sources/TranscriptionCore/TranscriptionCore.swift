@@ -78,6 +78,53 @@ public enum TranscriptionError: Error {
 
 public enum TranscriptionModelID {
     public static let parakeetV3 = "parakeet-v3"
+    public static let parakeetUltra = "parakeet-ultra"
+    public static let moonshineMedium = "moonshine-medium"
+    public static let whisperTurbo = "whisper-turbo"
+    public static let parakeetTDT110M = "parakeet-tdt-110m"
+}
+
+public struct TranscriptionEngine: Sendable, Equatable, Identifiable {
+    public var id: String { modelID }
+    public let modelID: String
+    public let displayName: String
+    public let downloadSize: String
+    public let blurb: String
+
+    public static let defaultEngine = TranscriptionEngine(
+        modelID: TranscriptionModelID.parakeetV3,
+        displayName: "Parakeet v3",
+        downloadSize: "≈600 MB",
+        blurb: "Balanced accuracy and speed. The current default."
+    )
+
+    public static let all: [TranscriptionEngine] = [
+        defaultEngine,
+        TranscriptionEngine(
+            modelID: TranscriptionModelID.parakeetUltra,
+            displayName: "Parakeet Ultra",
+            downloadSize: "≈600 MB",
+            blurb: "Best accuracy in the Parakeet family."
+        ),
+        TranscriptionEngine(
+            modelID: TranscriptionModelID.moonshineMedium,
+            displayName: "Moonshine Medium",
+            downloadSize: "≈200 MB",
+            blurb: "Smallest download. Feels instant on short clips."
+        ),
+        TranscriptionEngine(
+            modelID: TranscriptionModelID.whisperTurbo,
+            displayName: "Whisper Turbo",
+            downloadSize: "≈630 MB",
+            blurb: "Most robust on noise and accents. Slower."
+        ),
+        TranscriptionEngine(
+            modelID: TranscriptionModelID.parakeetTDT110M,
+            displayName: "Parakeet 110M",
+            downloadSize: "≈400 MB",
+            blurb: "Lightest on memory. Loads fastest."
+        ),
+    ]
 }
 
 extension TranscriptionError: LocalizedError {
