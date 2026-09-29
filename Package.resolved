@@ -1,30 +1,12 @@
 {
-  "originHash" : "8d45896f37589320fc35f6078df7c70b5f366255b516494c41b8d01dd2dd2761",
+  "originHash" : "1aef98780d0409d5de33388f839214120826de3a64c44a640625bf409154f59f",
   "pins" : [
-    {
-      "identity" : "argmax-oss-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/argmaxinc/argmax-oss-swift",
-      "state" : {
-        "revision" : "1e2a163736dfa5a198e637ae44c114e1c6d5cc2d",
-        "version" : "1.1.0"
-      }
-    },
     {
       "identity" : "fluidaudio",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/FluidInference/FluidAudio.git",
       "state" : {
-        "revision" : "859668e00aacbc49a4a60fce192a271144f9e322"
-      }
-    },
-    {
-      "identity" : "swift-argument-parser",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-argument-parser.git",
-      "state" : {
-        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
-        "version" : "1.8.2"
+        "revision" : "21493f8dac5a97e65742e6ff26f42f164c2fda0f"
       }
     }
   ],

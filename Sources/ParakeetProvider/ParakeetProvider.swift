@@ -197,7 +197,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
 
         static func deleteParakeetV3Cache() throws -> ParakeetModelCacheDeletionResult {
             let sizeBytes = parakeetV3CacheSizeBytes()
-            DownloadUtils.clearModelCache(forRepo: .parakeetV3, directory: fluidAudioModelsDirectory)
+            ModelHub.clearCache(for: .parakeetV3, directory: fluidAudioModelsDirectory)
             if FileManager.default.fileExists(atPath: parakeetV3CacheURL.path) {
                 try FileManager.default.removeItem(at: parakeetV3CacheURL)
             }
@@ -246,7 +246,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 return asrManager
             }
 
-            let fluidProgressHandler: DownloadUtils.ProgressHandler? = if let progressHandler {
+            let fluidProgressHandler: ProgressHandler? = if let progressHandler {
                 { @Sendable progress in
                     progressHandler(ParakeetDownloadProgressMapper.map(progress))
                 }
@@ -288,7 +288,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
     }
 
     enum ParakeetDownloadProgressMapper {
-        static func map(_ progress: DownloadUtils.DownloadProgress) -> ModelPreparationProgress {
+        static func map(_ progress: DownloadProgress) -> ModelPreparationProgress {
             switch progress.phase {
             case .listing:
                 return ModelPreparationProgress(fractionCompleted: nil, phase: .checkingCache)
@@ -296,14 +296,12 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 guard totalFiles > 0 else {
                     return ModelPreparationProgress(fractionCompleted: nil, phase: .checkingCache)
                 }
-                // FluidAudio reports byte-weighted progress in [0, 0.5] for the download half
-                // (DownloadUtils emits 0.5 * bytesDownloaded / totalBytes). Rescale to [0, 1] so
-                // the bar climbs with real bytes through the one large model file, instead of
-                // freezing until a whole file completes (completedFiles/totalFiles sat at ~26%
-                // for minutes while the big Encoder weight downloaded).
-                let byteFraction = (progress.fractionCompleted * 2).clampedToUnitInterval
-                return ModelPreparationProgress(fractionCompleted: byteFraction, phase: .downloading)
-            case .compiling:
+                // v0.17.4 reports byte-weighted progress across the full [0, 1] range.
+                return ModelPreparationProgress(
+                    fractionCompleted: progress.fractionCompleted.clampedToUnitInterval,
+                    phase: .downloading
+                )
+            case .compiling(modelName: _):
                 return ModelPreparationProgress(fractionCompleted: nil, phase: .optimizing)
             }
         }
