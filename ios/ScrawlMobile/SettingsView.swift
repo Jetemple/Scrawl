@@ -55,6 +55,18 @@ struct SettingsView: View {
             } footer: {
                 Text("Add words the model consistently gets wrong.")
             }
+            ModelSection()
+            SetupSection()
+            SelfTestSection()
+            Section {
+                NavigationLink("Bake-off") {
+                    BenchView()
+                }
+            } header: {
+                Text("Bake-off")
+            } footer: {
+                Text("Compare Parakeet with WhisperKit and Apple's own recognizer on your voice.")
+            }
         }
         .navigationTitle("Settings")
     }

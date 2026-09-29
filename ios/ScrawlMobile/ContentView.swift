@@ -1,22 +1,19 @@
 import SwiftUI
 
 struct ContentView: View {
+    @EnvironmentObject private var model: AppModel
+
     var body: some View {
         NavigationStack {
             List {
                 MicSection()
-                ModelSection()
-                SelfTestSection()
+                // The model section only appears before the first download finishes; after
+                // that there is nothing to pick, so the main screen stays mic + history.
+                if model.modelState != .ready {
+                    ModelSection()
+                }
                 UnfinishedSection()
                 HistorySection()
-                Section {
-                    NavigationLink("Bake-off") {
-                        BenchView()
-                    }
-                } footer: {
-                    Text("Compare Parakeet with WhisperKit and Apple's own recognizer on your voice.")
-                }
-                SetupSection()
             }
             .navigationTitle("Scrawl")
             .toolbar {

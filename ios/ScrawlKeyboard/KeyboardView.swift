@@ -87,6 +87,15 @@ private enum KeyStyle {
     static let functionFill = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 0.27, alpha: 1) : UIColor(white: 0.68, alpha: 1)
     })
+    /// The macOS brand coral, used as the mic button's ring when ready.
+    static let coral = Color(
+        red: ScrawlBrand.coral.red,
+        green: ScrawlBrand.coral.green,
+        blue: ScrawlBrand.coral.blue
+    )
+    /// Near-black mic button fill, so the coral ring reads clearly in both modes and the
+    /// solid-red recording state stays unmistakable.
+    static let readyFill = Color(white: 0.22)
 }
 
 /// The current app's writing style. Tap to cycle; secondary text means the app follows the
@@ -129,6 +138,12 @@ private struct MicButton: View {
                     .fill(fill)
                     .frame(width: 84, height: 84)
                     .scaleEffect(isPressed ? 0.94 : 1)
+                if mode == .ready {
+                    Circle()
+                        .stroke(KeyStyle.coral, lineWidth: 4)
+                        .frame(width: 84, height: 84)
+                        .scaleEffect(isPressed ? 0.94 : 1)
+                }
                 icon
                 TouchKey(
                     onPress: {
@@ -163,7 +178,7 @@ private struct MicButton: View {
 
     private var fill: Color {
         switch mode {
-        case .ready: .accentColor
+        case .ready: KeyStyle.readyFill
         case .capturing: .red
         case .needsArm, .needsFullAccess, .loading, .transcribing: Color(uiColor: .systemGray3)
         }

@@ -29,16 +29,16 @@ struct ScrawlLiveActivity: Widget {
                     ExpandedDetail(snapshot: snapshot, isStale: isStale)
                 }
             } compactLeading: {
-                PhaseGlyph(phase: snapshot.phase, isStale: isStale)
+                ActivityMark(isStale: isStale, size: 30)
             } compactTrailing: {
                 if !isStale {
                     PhaseClock(snapshot: snapshot)
                         .frame(maxWidth: 44)
                 }
             } minimal: {
-                PhaseGlyph(phase: snapshot.phase, isStale: isStale)
+                ActivityMark(isStale: isStale, size: 24)
             }
-            .keylineTint(isStale ? .secondary : PhaseStyle.tint(snapshot.phase))
+            .keylineTint(isStale ? .secondary : .primary)
         }
     }
 }
@@ -54,37 +54,22 @@ enum PhaseStyle {
         }
     }
 
-    static func symbol(_ phase: DictationPhase) -> String {
-        switch phase {
-        case .idle: "mic.slash.fill"
-        case .loading: "hourglass"
-        case .armed: "mic.fill"
-        case .capturing: "waveform"
-        case .transcribing: "text.bubble.fill"
-        }
-    }
-
-    static func tint(_ phase: DictationPhase) -> Color {
-        switch phase {
-        case .idle: .secondary
-        case .loading: .yellow
-        case .armed: .green
-        case .capturing: .red
-        case .transcribing: .blue
-        }
-    }
-
     /// Shown when the app never updated the activity past its stale date: iOS killed Scrawl.
     static let staleTitle = "Scrawl stopped"
 }
 
-private struct PhaseGlyph: View {
-    let phase: DictationPhase
+/// The Scrawl waveform mark, shown everywhere the phase glyph used to be. Dimmed when stale.
+private struct ActivityMark: View {
     let isStale: Bool
+    let size: CGFloat
 
     var body: some View {
-        Image(systemName: isStale ? "mic.slash.fill" : PhaseStyle.symbol(phase))
-            .foregroundStyle(isStale ? Color.secondary : PhaseStyle.tint(phase))
+        Image("Waveform")
+            .resizable()
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .opacity(isStale ? 0.5 : 1)
     }
 }
 
@@ -131,10 +116,10 @@ private struct PhaseTitle: View {
 
     var body: some View {
         Label {
-            Text(isStale ? PhaseStyle.staleTitle : PhaseStyle.title(snapshot.phase))
+            Text(isStale ? PhaseStyle.staleTitle : "Scrawl \u{00B7} \(PhaseStyle.title(snapshot.phase))")
                 .font(.headline)
         } icon: {
-            PhaseGlyph(phase: snapshot.phase, isStale: isStale)
+            ActivityMark(isStale: isStale, size: 26)
         }
     }
 }
@@ -175,12 +160,9 @@ private struct LockScreenBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            PhaseGlyph(phase: snapshot.phase, isStale: isStale)
-                .font(.title2)
-                .frame(width: 44, height: 44)
-                .background(.fill.tertiary, in: Circle())
+            ActivityMark(isStale: isStale, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(isStale ? PhaseStyle.staleTitle : PhaseStyle.title(snapshot.phase))
+                Text(isStale ? PhaseStyle.staleTitle : "Scrawl \u{00B7} \(PhaseStyle.title(snapshot.phase))")
                     .font(.headline)
                 subtitle
                     .font(.subheadline)
@@ -224,7 +206,7 @@ private struct TurnOffButton: View {
                 .font(.footnote.weight(.semibold))
         }
         .buttonStyle(.bordered)
-        .tint(.red)
+        .tint(.primary)
         .accessibilityLabel("Turn off the Scrawl mic")
     }
 }
