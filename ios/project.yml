@@ -20,6 +20,9 @@ packages:
   WhisperKit:
     url: https://github.com/argmaxinc/argmax-oss-swift
     exactVersion: 1.1.0
+  Moonshine:
+    url: https://github.com/moonshine-ai/moonshine-swift
+    exactVersion: 0.1.5
 targets:
   ScrawlMobile:
     type: application
@@ -46,6 +49,8 @@ targets:
         product: SpeechBench
       - package: WhisperKit
         product: WhisperKit
+      - package: Moonshine
+        product: MoonshineVoice
     info:
       path: ScrawlMobile/Info.plist
       properties:
