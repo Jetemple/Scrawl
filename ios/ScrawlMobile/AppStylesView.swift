@@ -14,11 +14,16 @@ struct AppStylesView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(bundleIDs, id: \.self) { bundleID in
-                    Picker(AppNames.displayName(for: bundleID), selection: binding(for: bundleID)) {
-                        Text("Default (\(model.writingStyle.displayName))").tag(WritingStyle?.none)
-                        ForEach(WritingStyle.allCases, id: \.self) { style in
-                            Text(style.displayName).tag(style)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Picker(AppNames.displayName(for: bundleID), selection: binding(for: bundleID)) {
+                            Text("Default (\(model.writingStyle.displayName))").tag(WritingStyle?.none)
+                            ForEach(WritingStyle.allCases, id: \.self) { style in
+                                Text(style.displayName).tag(style)
+                            }
                         }
+                        Text(WritingStyleFormatter.apply(style: overrides[bundleID] ?? model.writingStyle, to: WritingStyle.previewSource))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
             } footer: {

@@ -5,6 +5,9 @@ public enum WritingStyle: String, CaseIterable, Codable, Sendable {
     case casual
     case veryCasual
 
+    /// The demo sentence rendered live in Settings so each style shows what it does.
+    public static let previewSource = "Are you free for lunch tomorrow? Let me know what works."
+
     public var displayName: String {
         switch self {
         case .formal: "Formal"

@@ -16,21 +16,30 @@ struct MicSection: View {
                 .font(.headline)
                 .foregroundStyle(.tint)
             }
-            LabeledContent("Status", value: statusText)
+            LabeledContent {
+                Text(statusText)
+            } label: {
+                Label("Status", systemImage: "mic.fill")
+            }
             if let message = model.hostMessage {
                 Text(message)
                     .foregroundStyle(.secondary)
             }
             if let error = model.errorMessage {
-                Text(error)
+                Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
             }
             if model.isArming {
                 ProgressView("Loading model…")
             } else if model.phase == .idle {
-                Button("Turn on mic") {
+                Button(action: {
                     Task { await model.arm() }
+                }) {
+                    Text("Turn on mic")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(coral)
             } else {
                 Button("Turn off mic", role: .destructive) {
                     model.disarm()
@@ -57,5 +66,14 @@ struct MicSection: View {
         case .capturing: "Listening"
         case .transcribing: "Transcribing"
         }
+    }
+
+    /// The macOS brand coral, matching the keyboard mic ring.
+    private var coral: Color {
+        Color(
+            red: ScrawlBrand.coral.red,
+            green: ScrawlBrand.coral.green,
+            blue: ScrawlBrand.coral.blue
+        )
     }
 }

@@ -179,6 +179,12 @@ final class TranscriptHistoryStoreTests: XCTestCase {
         XCTAssertEqual(records.map(\.appBundleID), [nil, "com.apple.MobileSMS"])
     }
 
+    func testWordCountSplitsOnWhitespace() {
+        XCTAssertEqual(record(text: "Hey, are you free tomorrow?").wordCount, 5)
+        XCTAssertEqual(record(text: "  spaced   out\nlines ").wordCount, 3)
+        XCTAssertEqual(record(text: "").wordCount, 0)
+    }
+
     private func record(text: String) -> TranscriptRecord {
         TranscriptRecord(id: UUID(), createdAt: Date(), text: text)
     }

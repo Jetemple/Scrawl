@@ -9,6 +9,11 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     /// The app the text was dictated into (iOS only). Older records and the Mac app leave it nil.
     public let appBundleID: String?
 
+    /// Words dictated, for the quiet total under Recent. Splits on whitespace.
+    public var wordCount: Int {
+        text.split(whereSeparator: \.isWhitespace).count
+    }
+
     public init(
         id: UUID,
         createdAt: Date,
@@ -23,6 +28,29 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
         self.recordingDurationMS = recordingDurationMS
         self.transcriptionLatencyMS = transcriptionLatencyMS
         self.appBundleID = appBundleID
+    }
+}
+
+/// Lifetime dictated-word total. History is capped, so this accumulates separately: seed
+/// once from retained records, then add every new record. Survives history clears.
+public struct LifetimeWords: Sendable {
+    public private(set) var total: Int
+
+    public init() {
+        total = 0
+    }
+
+    /// Restores a persisted total.
+    public init(total: Int) {
+        self.total = total
+    }
+
+    public init(seedingFrom records: [TranscriptRecord]) {
+        total = records.reduce(0) { $0 + $1.wordCount }
+    }
+
+    public mutating func add(_ record: TranscriptRecord) {
+        total += record.wordCount
     }
 }
 

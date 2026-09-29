@@ -5,7 +5,8 @@ struct HistorySection: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        Section("Recent") {
+        Section {
+
             if model.history.isEmpty {
                 Text("Nothing dictated yet.")
                     .foregroundStyle(.secondary)
@@ -28,6 +29,16 @@ struct HistorySection: View {
                     HistoryView()
                 } label: {
                     LabeledContent("All dictations", value: "\(model.history.count)")
+                }
+            }
+        } header: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Recent")
+                if model.lifetimeWords > 0 {
+                    Text("\(model.lifetimeWords.formatted(.number.grouping(.automatic))) words dictated")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textCase(nil)
                 }
             }
         }
