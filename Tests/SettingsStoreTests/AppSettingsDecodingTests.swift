@@ -1,4 +1,5 @@
 import SettingsStore
+import WritingStyle
 import XCTest
 
 final class AppSettingsDecodingTests: XCTestCase {
@@ -23,6 +24,30 @@ final class AppSettingsDecodingTests: XCTestCase {
 
     func testTranscriptHistoryIsEnabledByDefault() {
         XCTAssertTrue(AppSettings().isTranscriptHistoryEnabled)
+    }
+
+    func testWritingStyleDefaultsToFormal() {
+        XCTAssertEqual(AppSettings().writingStyle, .formal)
+    }
+
+    func testWritingStyleRoundTrips() throws {
+        let data = try JSONEncoder().encode(AppSettings(writingStyle: .veryCasual))
+
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: data).writingStyle, .veryCasual)
+    }
+
+    func testFormattedAppliesTheDefaultStyle() {
+        var settings = AppSettings()
+        settings.writingStyle = .casual
+        XCTAssertEqual(settings.formatted("See you soon."), "See you soon")
+    }
+
+    func testLegacySettingsDefaultWritingStyleToFormal() throws {
+        let data = try XCTUnwrap("""
+        {"defaultModelID":"tiny.en","selectedModelID":"tiny.en","language":"en"}
+        """.data(using: .utf8))
+
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: data).writingStyle, .formal)
     }
 
     func testNoStoredSettingsDefaultTranscriptHistoryEnabled() throws {

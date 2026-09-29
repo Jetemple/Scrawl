@@ -1,4 +1,5 @@
 import Foundation
+import WritingStyle
 
 public enum ModelOffloadPolicy: String, Codable, CaseIterable, Sendable {
     case immediately
@@ -96,6 +97,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// (brew upgrade / DMG drag-over), where System Settings still shows Scrawl as
     /// enabled but `AXIsProcessTrusted()` is false and no system prompt will appear.
     public var hasEverAuthorizedAccessibility: Bool
+    /// Default writing style for dictations. Formal leaves text as spoken.
+    public var writingStyle: WritingStyle
 
     public init(
         defaultModelID: String = "ggml-small.en",
@@ -107,7 +110,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         modelOffloadPolicy: ModelOffloadPolicy = .fiveMinutes,
         keepTranscriptsInClipboardHistory: Bool = false,
         maxRecordingDuration: MaxRecordingDuration = .fiveMinutes,
-        hasEverAuthorizedAccessibility: Bool = false
+        hasEverAuthorizedAccessibility: Bool = false,
+        writingStyle: WritingStyle = .formal
     ) {
         self.defaultModelID = defaultModelID
         self.selectedModelID = selectedModelID
@@ -119,10 +123,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.keepTranscriptsInClipboardHistory = keepTranscriptsInClipboardHistory
         self.maxRecordingDuration = maxRecordingDuration
         self.hasEverAuthorizedAccessibility = hasEverAuthorizedAccessibility
+        self.writingStyle = writingStyle
     }
 
     public var modelID: String {
         selectedModelID
+    }
+
+    /// Formats dictated text in the default writing style.
+    public func formatted(_ text: String) -> String {
+        WritingStyleFormatter.apply(style: writingStyle, to: text)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -137,6 +147,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case keepTranscriptsInClipboardHistory
         case maxRecordingDuration
         case hasEverAuthorizedAccessibility
+        case writingStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -151,6 +162,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keepTranscriptsInClipboardHistory = try container.decodeIfPresent(Bool.self, forKey: .keepTranscriptsInClipboardHistory) ?? false
         maxRecordingDuration = try container.decodeIfPresent(MaxRecordingDuration.self, forKey: .maxRecordingDuration) ?? .fiveMinutes
         hasEverAuthorizedAccessibility = try container.decodeIfPresent(Bool.self, forKey: .hasEverAuthorizedAccessibility) ?? false
+        writingStyle = try container.decodeIfPresent(WritingStyle.self, forKey: .writingStyle) ?? .formal
 
         if let hotkey = try container.decodeIfPresent(HotkeySetting.self, forKey: .hotkey) {
             self.hotkey = hotkey
@@ -172,6 +184,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(keepTranscriptsInClipboardHistory, forKey: .keepTranscriptsInClipboardHistory)
         try container.encode(maxRecordingDuration, forKey: .maxRecordingDuration)
         try container.encode(hasEverAuthorizedAccessibility, forKey: .hasEverAuthorizedAccessibility)
+        try container.encode(writingStyle, forKey: .writingStyle)
     }
 }
 

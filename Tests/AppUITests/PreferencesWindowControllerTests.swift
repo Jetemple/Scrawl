@@ -4,6 +4,7 @@ import DictionaryStore
 import Permissions
 import SettingsStore
 import TranscriptHistoryStore
+import WritingStyle
 import XCTest
 
 final class PreferencesWindowControllerTests: XCTestCase {
@@ -999,6 +1000,7 @@ final class PreferencesWindowControllerTests: XCTestCase {
         checkForUpdates: @escaping () -> Void = {},
         setTranscriptHistoryEnabled: @escaping (Bool) -> Void = { _ in },
         setModelOffloadPolicy: @escaping (ModelOffloadPolicy) -> Void = { _ in },
+        setWritingStyle: @escaping (WritingStyle) -> Void = { _ in },
         setMaxRecordingDuration: @escaping (MaxRecordingDuration) -> Void = { _ in },
         setKeepTranscriptsInClipboardHistory: @escaping (Bool) -> Void = { _ in },
         setLaunchAtLogin: @escaping (Bool) -> Void = { _ in },
@@ -1027,6 +1029,7 @@ final class PreferencesWindowControllerTests: XCTestCase {
             requestMicrophone: requestMicrophone,
             requestAccessibility: requestAccessibility,
             setModelOffloadPolicy: setModelOffloadPolicy,
+            setWritingStyle: setWritingStyle,
             setMaxRecordingDuration: setMaxRecordingDuration,
             setKeepTranscriptsInClipboardHistory: setKeepTranscriptsInClipboardHistory,
             setLaunchAtLogin: setLaunchAtLogin,

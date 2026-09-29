@@ -4,6 +4,7 @@ import DictionaryStore
 import Permissions
 import SettingsStore
 import TranscriptHistoryStore
+import WritingStyle
 import XCTest
 
 final class PreferencesWindowSnapshotTests: XCTestCase {
@@ -149,6 +150,7 @@ private enum PreferencesWindowSnapshotWriter {
             requestMicrophone: {},
             requestAccessibility: {},
             setModelOffloadPolicy: { _ in },
+            setWritingStyle: { _ in },
             setMaxRecordingDuration: { _ in },
             setKeepTranscriptsInClipboardHistory: { _ in },
             setLaunchAtLogin: { _ in },

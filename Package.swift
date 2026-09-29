@@ -64,6 +64,7 @@ let package = Package(
                 "TranscriptionCore",
                 "ParakeetProvider",
                 "WhisperCppProvider",
+                "WritingStyle",
             ],
             resources: [
                 .copy("Resources/AboutAppIcon.png"),
@@ -88,7 +89,7 @@ let package = Package(
         .target(name: "TextOutput"),
         .target(name: "DictionaryStore"),
         .target(name: "TranscriptHistoryStore"),
-        .target(name: "SettingsStore"),
+        .target(name: "SettingsStore", dependencies: ["WritingStyle"]),
         .target(name: "Permissions"),
         .target(name: "RecordingOverlay"),
         .target(name: "DictationBridge"),
@@ -99,8 +100,10 @@ let package = Package(
             dependencies: [
                 "AppUI",
                 "DictionaryStore",
+                "Permissions",
                 "TranscriptHistoryStore",
                 "SettingsStore",
+                "WritingStyle",
             ]
         ),
         .testTarget(
@@ -131,6 +134,7 @@ let package = Package(
             name: "SettingsStoreTests",
             dependencies: [
                 "SettingsStore",
+                "WritingStyle",
             ]
         ),
         .testTarget(

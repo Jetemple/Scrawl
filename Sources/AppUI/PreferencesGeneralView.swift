@@ -1,11 +1,18 @@
 import AppKit
 import Permissions
 import SettingsStore
+import WritingStyle
 
 final class PreferencesGeneralView: NSView {
     private static let hotkeyHelpLines = [
         "Press and hold: Record until release.",
         "Double-tap: Record until you tap again.",
+    ]
+
+    private static let styleHelpLines = [
+        "Formal leaves text as spoken.",
+        "Casual drops the final period.",
+        "Very Casual also lowercases everything.",
     ]
 
     private let hotkeyLabel = NSTextField(labelWithString: "")
@@ -16,12 +23,15 @@ final class PreferencesGeneralView: NSView {
     private let hotkeyButton = NSButton(title: "Set Hotkey…", target: nil, action: nil)
     private let offloadPopup = NSPopUpButton()
     private let maxRecordingPopup = NSPopUpButton()
+    private let stylePopup = NSPopUpButton()
+    private let stylePreviewLabel = NSTextField(labelWithString: "")
     private let clipboardHistoryCheckbox = NSButton(checkboxWithTitle: "Keep transcripts in clipboard history", target: nil, action: nil)
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
     private let setHotkey: () -> Void
     private let requestMicrophone: () -> Void
     private let requestAccessibility: () -> Void
     private let setModelOffloadPolicy: (ModelOffloadPolicy) -> Void
+    private let setWritingStyle: (WritingStyle) -> Void
     private let setMaxRecordingDuration: (MaxRecordingDuration) -> Void
     private let setKeepTranscriptsInClipboardHistory: (Bool) -> Void
     private let setLaunchAtLogin: (Bool) -> Void
@@ -40,6 +50,7 @@ final class PreferencesGeneralView: NSView {
         requestMicrophone: @escaping () -> Void,
         requestAccessibility: @escaping () -> Void,
         setModelOffloadPolicy: @escaping (ModelOffloadPolicy) -> Void,
+        setWritingStyle: @escaping (WritingStyle) -> Void = { _ in },
         setMaxRecordingDuration: @escaping (MaxRecordingDuration) -> Void = { _ in },
         setKeepTranscriptsInClipboardHistory: @escaping (Bool) -> Void = { _ in },
         setLaunchAtLogin: @escaping (Bool) -> Void = { _ in }
@@ -48,6 +59,7 @@ final class PreferencesGeneralView: NSView {
         self.requestMicrophone = requestMicrophone
         self.requestAccessibility = requestAccessibility
         self.setModelOffloadPolicy = setModelOffloadPolicy
+        self.setWritingStyle = setWritingStyle
         self.setMaxRecordingDuration = setMaxRecordingDuration
         self.setKeepTranscriptsInClipboardHistory = setKeepTranscriptsInClipboardHistory
         self.setLaunchAtLogin = setLaunchAtLogin
@@ -69,6 +81,11 @@ final class PreferencesGeneralView: NSView {
         let hotkeyUsageHint = "Hold to dictate. Double-tap to lock recording."
         hotkeyButton.toolTip = hotkeyUsageHint
         hotkeyLabel.toolTip = hotkeyUsageHint
+        stylePopup.addItems(withTitles: WritingStyle.allCases.map(\.displayName))
+        stylePopup.controlSize = .small
+        stylePopup.target = self
+        stylePopup.action = #selector(writingStyleChanged(_:))
+        stylePopup.toolTip = "Casual styles tidy punctuation after transcription."
         offloadPopup.addItems(withTitles: ModelOffloadPolicy.allCases.map(\.displayName))
         offloadPopup.controlSize = .small
         offloadPopup.target = self
@@ -84,7 +101,7 @@ final class PreferencesGeneralView: NSView {
         // Each popup sizes to its own widest menu item ("10 minutes" vs "15 minutes"),
         // which leaves the stacked pair at visibly different widths; pin both to the wider.
         let popupWidth = ceil(max(offloadPopup.intrinsicContentSize.width, maxRecordingPopup.intrinsicContentSize.width))
-        for popup in [offloadPopup, maxRecordingPopup] {
+        for popup in [offloadPopup, maxRecordingPopup, stylePopup] {
             popup.translatesAutoresizingMaskIntoConstraints = false
             popup.widthAnchor.constraint(equalToConstant: popupWidth).isActive = true
         }
@@ -112,6 +129,12 @@ final class PreferencesGeneralView: NSView {
                     ),
                     PreferencesPageSupport.makeSettingControlRow(title: "Max recording length", control: maxRecordingPopup),
                     PreferencesPageSupport.makeSettingControlRow(title: "Offload model after", control: offloadPopup),
+                    PreferencesPageSupport.makeSettingControlRow(title: "Writing style", control: stylePopup),
+                    PreferencesPageSupport.makeSettingRow(
+                        title: "Preview",
+                        detail: stylePreviewLabel,
+                        helpLines: Self.styleHelpLines
+                    ),
                 ]),
                 PreferencesPageSupport.makeGroup(header: "Permissions", rows: [
                     PreferencesPageSupport.makeSettingRow(title: "Microphone", detail: microphoneLabel, action: microphoneButton),
@@ -146,6 +169,8 @@ final class PreferencesGeneralView: NSView {
         microphoneButton.isHidden = microphoneStatus == .authorized
         accessibilityButton.isHidden = accessibilityStatus == .authorized
         offloadPopup.selectItem(at: ModelOffloadPolicy.allCases.firstIndex(of: settings.modelOffloadPolicy) ?? 0)
+        stylePopup.selectItem(at: WritingStyle.allCases.firstIndex(of: settings.writingStyle) ?? 0)
+        refreshStylePreview(settings.writingStyle)
         maxRecordingPopup.selectItem(at: MaxRecordingDuration.allCases.firstIndex(of: settings.maxRecordingDuration) ?? 0)
         clipboardHistoryCheckbox.state = settings.keepTranscriptsInClipboardHistory ? .on : .off
         launchAtLoginCheckbox.state = launchAtLoginEnabled ? .on : .off
@@ -154,6 +179,24 @@ final class PreferencesGeneralView: NSView {
     func selectModelOffloadPolicy(_ policy: ModelOffloadPolicy) {
         offloadPopup.selectItem(at: ModelOffloadPolicy.allCases.firstIndex(of: policy) ?? 0)
         setModelOffloadPolicy(policy)
+    }
+
+    var writingStyleChoices: [String] {
+        stylePopup.itemTitles
+    }
+
+    var stylePreviewText: String {
+        stylePreviewLabel.stringValue
+    }
+
+    func selectWritingStyle(_ style: WritingStyle) {
+        stylePopup.selectItem(at: WritingStyle.allCases.firstIndex(of: style) ?? 0)
+        refreshStylePreview(style)
+        setWritingStyle(style)
+    }
+
+    private func refreshStylePreview(_ style: WritingStyle) {
+        stylePreviewLabel.stringValue = WritingStyleFormatter.apply(style: style, to: WritingStyle.previewSource)
     }
 
     private func updatePermissionLabel(_ label: NSTextField, status: PermissionStatus) {
@@ -213,6 +256,11 @@ final class PreferencesGeneralView: NSView {
 
     @objc private func requestAccessibilityAccess(_: NSButton) {
         requestAccessibility()
+    }
+
+    @objc private func writingStyleChanged(_ sender: NSPopUpButton) {
+        guard sender.indexOfSelectedItem >= 0 else { return }
+        selectWritingStyle(WritingStyle.allCases[sender.indexOfSelectedItem])
     }
 
     @objc private func modelOffloadChanged(_ sender: NSPopUpButton) {

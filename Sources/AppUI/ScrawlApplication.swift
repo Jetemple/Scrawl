@@ -267,7 +267,10 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     self?.requestAccessibilityPermission(nil)
                 },
                 setModelOffloadPolicy: { [weak self] policy in
-                    self?.setModelOffloadPolicy(policy)
+                    self?.mutateSettings { $0.modelOffloadPolicy = policy }
+                },
+                setWritingStyle: { [weak self] style in
+                    self?.mutateSettings { $0.writingStyle = style }
                 },
                 setMaxRecordingDuration: { [weak self] duration in
                     self?.mutateSettings { $0.maxRecordingDuration = duration }
@@ -435,9 +438,6 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
     }
 
-    private func setModelOffloadPolicy(_ policy: ModelOffloadPolicy) {
-        mutateSettings { $0.modelOffloadPolicy = policy }
-    }
 
     /// Toggles the macOS login item, then re-renders the checkbox from the live OS
     /// state so it can never drift. On failure or when macOS requires approval,
@@ -1646,11 +1646,12 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     }
                 )
                 let result = try await runtime.whisperProvider.transcribe(request)
-                _ = await self?.pasteToTargetApp(result.text, target: insertionTargetApp)
+                let text = settings.formatted(result.text)
+                _ = await self?.pasteToTargetApp(text, target: insertionTargetApp)
                 await self?.handleTranscriptionSuccess(
                     latencyMS: result.latencyMS,
                     recordingDurationMS: recordingDurationMS,
-                    transcript: result.text,
+                    transcript: text,
                     operationGeneration: operationGeneration
                 )
             } catch {

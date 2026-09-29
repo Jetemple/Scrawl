@@ -3,6 +3,7 @@ import DictionaryStore
 import Permissions
 import SettingsStore
 import TranscriptHistoryStore
+import WritingStyle
 
 /// Hosts a preferences page NSView inside a view controller so `NSTabViewController`
 /// can own it. Window sizing is handled by `PreferencesWindowController`; child
@@ -39,6 +40,7 @@ final class PreferencesWindowController: NSWindowController {
         let requestMicrophone: () -> Void
         let requestAccessibility: () -> Void
         let setModelOffloadPolicy: (ModelOffloadPolicy) -> Void
+        let setWritingStyle: (WritingStyle) -> Void
         let setMaxRecordingDuration: (MaxRecordingDuration) -> Void
         let setKeepTranscriptsInClipboardHistory: (Bool) -> Void
         let setLaunchAtLogin: (Bool) -> Void
@@ -235,6 +237,7 @@ final class PreferencesWindowController: NSWindowController {
             requestMicrophone: actions.requestMicrophone,
             requestAccessibility: actions.requestAccessibility,
             setModelOffloadPolicy: actions.setModelOffloadPolicy,
+            setWritingStyle: actions.setWritingStyle,
             setMaxRecordingDuration: actions.setMaxRecordingDuration,
             setKeepTranscriptsInClipboardHistory: actions.setKeepTranscriptsInClipboardHistory,
             setLaunchAtLogin: actions.setLaunchAtLogin
