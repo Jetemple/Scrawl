@@ -69,7 +69,7 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         self.styles = styles
         self.log = log
         selectedEngineID = UserDefaults.standard.string(forKey: Self.selectedEngineKey)
-            ?? TranscriptionModelID.parakeetV3
+            ?? TranscriptionModelID.parakeetUltra
     }
 
     var isModelReady: Bool {

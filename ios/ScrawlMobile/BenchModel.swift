@@ -70,7 +70,7 @@ final class BenchModel: ObservableObject {
         status = "Warming up Parakeet…"
         await app.transcription.warmUp()
         var samples = await pass("parakeet-v3", label: "Parakeet", clips: clips) { url in
-            try await app.transcription.rawTranscribe(url)
+            try await app.transcription.rawTranscribe(url, modelID: TranscriptionModelID.parakeetV3)
         }
         // An engine that can't load is skipped, and the other engines' results are still saved.
         var skipped: [String] = []

@@ -92,20 +92,20 @@ public struct TranscriptionEngine: Sendable, Equatable, Identifiable {
     public let blurb: String
 
     public static let defaultEngine = TranscriptionEngine(
-        modelID: TranscriptionModelID.parakeetV3,
-        displayName: "Parakeet v3",
+        modelID: TranscriptionModelID.parakeetUltra,
+        displayName: "Parakeet Ultra",
         downloadSize: "≈600 MB",
-        blurb: "Balanced accuracy and speed. The current default."
+        blurb: "Best accuracy in the Parakeet family. The default."
     )
 
     public static let all: [TranscriptionEngine] = [
-        defaultEngine,
         TranscriptionEngine(
-            modelID: TranscriptionModelID.parakeetUltra,
-            displayName: "Parakeet Ultra",
+            modelID: TranscriptionModelID.parakeetV3,
+            displayName: "Parakeet v3",
             downloadSize: "≈600 MB",
-            blurb: "Best accuracy in the Parakeet family."
+            blurb: "Balanced accuracy and speed."
         ),
+        defaultEngine,
         TranscriptionEngine(
             modelID: TranscriptionModelID.moonshineMedium,
             displayName: "Moonshine Medium",

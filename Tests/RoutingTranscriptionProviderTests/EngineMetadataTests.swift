@@ -2,8 +2,8 @@ import TranscriptionCore
 import XCTest
 
 final class EngineMetadataTests: XCTestCase {
-    func testDefaultEngineIsParakeetV3() {
-        XCTAssertEqual(TranscriptionEngine.defaultEngine.modelID, TranscriptionModelID.parakeetV3)
+    func testDefaultEngineIsParakeetUltra() {
+        XCTAssertEqual(TranscriptionEngine.defaultEngine.modelID, TranscriptionModelID.parakeetUltra)
     }
 
     func testAllEnginesHaveCompleteMetadata() {
