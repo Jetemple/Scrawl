@@ -78,6 +78,24 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
         }
     #endif
 
+    public static func isCacheComplete(for modelID: String) -> Bool {
+        #if arch(arm64)
+            guard let model = ParakeetModel(modelID: modelID) else { return false }
+            return ParakeetModelSession.cacheIsComplete(version: model.version)
+        #else
+            return false
+        #endif
+    }
+
+    public static func cacheSizeBytes(for modelID: String) -> Int64? {
+        #if arch(arm64)
+            guard let model = ParakeetModel(modelID: modelID) else { return nil }
+            return ParakeetModelSession.cacheSizeBytes(version: model.version)
+        #else
+            return nil
+        #endif
+    }
+
     /// Cache directory for a Parakeet engine ID, or nil for non-Parakeet engines.
     public static func cacheURL(for modelID: String) -> URL? {
         #if arch(arm64)

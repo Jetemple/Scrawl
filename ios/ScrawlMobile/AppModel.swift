@@ -2,6 +2,7 @@ import AVFoundation
 import DictationBridge
 import SwiftUI
 import TranscriptHistoryStore
+import TranscriptionCore
 import UIKit
 import WritingStyle
 
@@ -72,7 +73,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var hostMessage: String?
     @Published private(set) var selfTestStatus: String?
     @Published private(set) var modelState: ModelState
+    @Published var selectedEngineID: String
+    @Published private(set) var engineStates: [String: ModelState] = [:]
     @Published private(set) var history: [TranscriptRecord]
+    @Published private(set) var lifetimeWords = 0
     @Published private(set) var unfinished: [PendingClip] = []
     @Published private(set) var retrying: Set<UUID> = []
     @Published var unfinishedNotice: String?
@@ -126,7 +130,9 @@ final class AppModel: ObservableObject {
         self.mailbox = mailbox
         self.signals = signals
         modelState = transcription.isModelReady ? .ready : .missing
+        selectedEngineID = transcription.selectedEngineID
         history = transcription.history.records()
+        lifetimeWords = transcription.lifetime.total
         let savedIdleMinutes = UserDefaults.standard.object(forKey: Self.idleMinutesKey) as? Int ?? 3
         idleMinutes = savedIdleMinutes
         returnsToPreviousApp = UserDefaults.standard.object(forKey: Self.returnsToPreviousAppKey) as? Bool ?? true
@@ -147,6 +153,7 @@ final class AppModel: ObservableObject {
         if groupDirectory == nil {
             errorMessage = "The App Group is missing, so the keyboard can't reach the app. Check signing."
         }
+        refreshEngineStates()
     }
 
     /// Idempotent. Called from `onAppear` and from `handle(url:)` (a cold launch from the keyboard).
@@ -381,29 +388,73 @@ final class AppModel: ObservableObject {
         host.noteActivity()
     }
 
+    func refreshEngineStates() {
+        var states: [String: ModelState] = [:]
+        for engine in TranscriptionEngine.all {
+            states[engine.modelID] = transcription.isEngineReady(engine.modelID) ? .ready : .missing
+        }
+        engineStates = states
+    }
+
+    func selectEngine(_ modelID: String) {
+        guard phase == .idle else {
+            errorMessage = "Turn off the mic before switching engines."
+            return
+        }
+        guard transcription.isEngineReady(modelID) else {
+            Task { await downloadEngine(modelID) }
+            return
+        }
+        transcription.selectedEngineID = modelID
+        selectedEngineID = modelID
+        modelState = .ready
+        refreshEngineStates()
+    }
+
     func downloadModel() async {
-        if case .downloading = modelState { return }
-        guard modelState != .ready else { return }
-        modelState = .downloading(nil)
-        log.record("modelDownloadStarted")
+        await downloadEngine(selectedEngineID)
+    }
+
+    func downloadEngine(_ modelID: String) async {
+        if case .downloading = engineStates[modelID] { return }
+        engineStates[modelID] = .downloading(nil)
+        log.record("modelDownloadStarted", ["engine": modelID])
         do {
-            try await transcription.prepareModel { fraction in
+            try await transcription.prepareEngine(modelID) { fraction in
                 Task { @MainActor [weak self] in
-                    guard let self, case .downloading = self.modelState else { return }
-                    self.modelState = .downloading(fraction)
+                    guard let self, case .downloading = self.engineStates[modelID] else { return }
+                    self.engineStates[modelID] = .downloading(fraction)
                 }
             }
-            if transcription.isModelReady {
-                modelState = .ready
-                log.record("modelReady")
+            if transcription.isEngineReady(modelID) {
+                engineStates[modelID] = .ready
+                log.record("modelReady", ["engine": modelID])
+                selectEngine(modelID)
             } else {
-                modelState = .failed("The download finished but the model files are incomplete.")
-                log.record("modelDownloadFailed", ["error": "cacheIncomplete"])
+                engineStates[modelID] = .failed("The download finished but the model files are incomplete.")
+                log.record("modelDownloadFailed", ["error": "cacheIncomplete", "engine": modelID])
             }
         } catch {
-            modelState = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-            log.record("modelDownloadFailed", ["error": String(describing: error)])
+            engineStates[modelID] = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            log.record("modelDownloadFailed", ["error": String(describing: error), "engine": modelID])
         }
+        if modelID == selectedEngineID, let state = engineStates[modelID] {
+            modelState = state
+        }
+    }
+
+    func deleteEngine(_ modelID: String) async {
+        guard modelID != selectedEngineID else {
+            errorMessage = "Switch to another engine before deleting this one."
+            return
+        }
+        do {
+            try await transcription.deleteEngine(modelID)
+            log.record("modelDeleted", ["engine": modelID])
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        refreshEngineStates()
     }
 
     func sceneDidChange(to scenePhase: ScenePhase) {
@@ -455,6 +506,7 @@ final class AppModel: ObservableObject {
 
     private func refreshLists() {
         history = transcription.history.records()
+        lifetimeWords = transcription.lifetime.total
         unfinished = host.unfinishedClips()
         log.record("refreshLists", ["unfinished": unfinished.count, "history": history.count])
     }

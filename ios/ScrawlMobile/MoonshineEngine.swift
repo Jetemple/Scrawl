@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MoonshineVoice
+import TranscriptionCore
 
 enum MoonshineEngineError: Error {
     case unreadableAudio
@@ -16,6 +17,14 @@ final class MoonshineEngine: @unchecked Sendable {
 
     private init(transcriber: Transcriber) {
         self.transcriber = transcriber
+    }
+
+    /// Removes the downloaded model so the next load fetches it again.
+    static func deleteCache() throws {
+        let spec = ModelSpec.stt(language: "en", modelArch: .mediumStreaming)
+        let directory = try ModelCache.directory(for: spec)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        try FileManager.default.removeItem(at: directory)
     }
 
     /// Downloads about 200 MB on the first run, then reuses the model cache.
@@ -35,6 +44,81 @@ final class MoonshineEngine: @unchecked Sendable {
             sampleRate: Int32(sampleRate)
         )
         return transcript.lines.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Picker-facing provider. Keeps one loaded transcriber across clips; types here stay
+    /// unambiguous because this file never imports WhisperKit or FluidAudio.
+    final class Provider: ModelRetainingTranscriptionProvider, @unchecked Sendable {
+        private let box = EngineBox()
+
+        func transcribe(_ request: TranscriptionRequest) async throws -> TranscriptionResult {
+            let startedAt = Date()
+            let engine = try await loadedEngine()
+            let url = request.audioFileURL
+            let text = try await Task.detached(priority: .userInitiated) {
+                try engine.transcribe(url)
+            }.value
+            guard !text.isEmpty else { throw TranscriptionError.noSpeechDetected }
+            return TranscriptionResult(
+                text: text,
+                latencyMS: Int(Date().timeIntervalSince(startedAt) * 1000)
+            )
+        }
+
+        func warmUp(modelID: String, language _: String) async {
+            _ = try? await loadedEngine()
+        }
+
+        func prepareModel(
+            modelID: String,
+            language _: String,
+            progressHandler: ModelPreparationProgressHandler?
+        ) async throws {
+            _ = try await loadedEngine()
+        }
+
+        func setIdleOffloadSeconds(_ seconds: TimeInterval?) async {}
+
+        func shutdown(modelID: String) async {
+            await shutdown()
+        }
+
+        func shutdown() async {
+            box.clear()
+        }
+
+        private func loadedEngine() async throws -> MoonshineEngine {
+            if let hit = box.get() {
+                return hit
+            }
+            let engine = try await MoonshineEngine.load()
+            box.set(engine)
+            return engine
+        }
+    }
+
+    /// Synchronous lock box: `NSLock` calls stay out of async contexts.
+    private final class EngineBox: @unchecked Sendable {
+        private var engine: MoonshineEngine?
+        private let lock = NSLock()
+
+        func get() -> MoonshineEngine? {
+            lock.lock()
+            defer { lock.unlock() }
+            return engine
+        }
+
+        func set(_ engine: MoonshineEngine) {
+            lock.lock()
+            defer { lock.unlock() }
+            self.engine = engine
+        }
+
+        func clear() {
+            lock.lock()
+            defer { lock.unlock() }
+            engine = nil
+        }
     }
 
     /// Mono Float32 samples at the file's native rate; the library resamples internally.

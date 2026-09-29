@@ -18,4 +18,14 @@ final class ParakeetModelRoutingTests: XCTestCase {
         XCTAssertNil(ParakeetTranscriptionProvider.cacheURL(for: TranscriptionModelID.whisperTurbo))
         XCTAssertNil(ParakeetTranscriptionProvider.cacheURL(for: TranscriptionModelID.moonshineMedium))
     }
+
+    func testCompletenessIsFalseForUnknownEngines() {
+        XCTAssertFalse(ParakeetTranscriptionProvider.isCacheComplete(for: TranscriptionModelID.whisperTurbo))
+        XCTAssertFalse(ParakeetTranscriptionProvider.isCacheComplete(for: "nope"))
+    }
+
+    func testSizeIsNilForUnknownEngines() {
+        XCTAssertNil(ParakeetTranscriptionProvider.cacheSizeBytes(for: TranscriptionModelID.whisperTurbo))
+        XCTAssertNil(ParakeetTranscriptionProvider.cacheSizeBytes(for: "nope"))
+    }
 }
