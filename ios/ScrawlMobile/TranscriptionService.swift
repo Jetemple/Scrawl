@@ -91,6 +91,18 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         }
     }
 
+    /// On-disk model size, or nil when unknown (WhisperKit).
+    func diskSize(for modelID: String) -> Int64? {
+        switch modelID {
+        case TranscriptionModelID.parakeetV3, TranscriptionModelID.parakeetUltra, TranscriptionModelID.parakeetTDT110M:
+            ParakeetTranscriptionProvider.cacheSizeBytes(for: modelID)
+        case TranscriptionModelID.moonshineMedium:
+            MoonshineEngine.cacheSizeBytes()
+        default:
+            nil
+        }
+    }
+
     /// WhisperKit manages its own download cache opaquely, so v1 cannot delete it.
     func canDelete(_ modelID: String) -> Bool {
         modelID != TranscriptionModelID.whisperTurbo

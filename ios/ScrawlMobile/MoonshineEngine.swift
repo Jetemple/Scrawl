@@ -19,6 +19,28 @@ final class MoonshineEngine: @unchecked Sendable {
         self.transcriber = transcriber
     }
 
+    /// On-disk size of the downloaded model, if present.
+    static func cacheSizeBytes() -> Int64? {
+        guard let directory = try? ModelCache.directory(for: ModelSpec.stt(language: "en", modelArch: .mediumStreaming)),
+              FileManager.default.fileExists(atPath: directory.path),
+              let enumerator = FileManager.default.enumerator(
+                  at: directory,
+                  includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                  options: [.skipsHiddenFiles]
+              )
+        else { return nil }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard
+                let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                values.isRegularFile == true,
+                let fileSize = values.fileSize
+            else { continue }
+            total += Int64(fileSize)
+        }
+        return total
+    }
+
     /// Removes the downloaded model so the next load fetches it again.
     static func deleteCache() throws {
         let spec = ModelSpec.stt(language: "en", modelArch: .mediumStreaming)

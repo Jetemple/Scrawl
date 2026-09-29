@@ -1,15 +1,23 @@
 import SwiftUI
+import TranscriptionCore
 
+/// Download affordance for the selected engine. The main screen only shows this while
+/// the selected engine is missing, so after the first download it disappears.
 struct ModelSection: View {
     @EnvironmentObject private var model: AppModel
+
+    private var selectedEngine: TranscriptionEngine {
+        TranscriptionEngine.all.first(where: { $0.modelID == model.selectedEngineID })
+            ?? TranscriptionEngine.defaultEngine
+    }
 
     var body: some View {
         Section {
             switch model.modelState {
             case .ready:
-                LabeledContent("Parakeet v3", value: "Ready")
+                LabeledContent(selectedEngine.displayName, value: "Ready")
             case .missing:
-                LabeledContent("Parakeet v3", value: "Not downloaded")
+                LabeledContent(selectedEngine.displayName, value: "Not downloaded")
                 Button("Download") {
                     Task { await model.downloadModel() }
                 }
@@ -31,7 +39,7 @@ struct ModelSection: View {
         } header: {
             Text("Speech model")
         } footer: {
-            Text("One-time download from Hugging Face; use Wi-Fi. After that, transcription never touches the network.")
+            Text("One-time download (\(selectedEngine.downloadSize)); use Wi-Fi. After that, transcription never touches the network.")
         }
     }
 }
