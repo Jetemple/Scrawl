@@ -6,7 +6,10 @@ import WritingStyle
 @MainActor
 final class KeyboardModel: ObservableObject {
     @Published private(set) var mode: KeyboardMode = .needsArm
-    @Published private(set) var statusText: String?
+    /// The latest hint or problem, shown in the status chip in place of the mic state.
+    @Published private(set) var notice: String?
+    @Published private(set) var micOffReason: String?
+    @Published private(set) var micIsPaused = false
     @Published private(set) var lastRequestFailed = false
     /// True while the last dictation is still right before the cursor, so the undo key shows.
     @Published private(set) var canUndo = false
@@ -164,6 +167,11 @@ final class KeyboardModel: ObservableObject {
         sync()
     }
 
+    /// The ABC key, until the keyboard has its own typing layout.
+    func nextKeyboard() {
+        controller?.advanceToNextInputMode()
+    }
+
     func insertSpace() {
         controller?.textDocumentProxy.insertText(" ")
     }
@@ -216,7 +224,9 @@ final class KeyboardModel: ObservableObject {
 
     private func sync() {
         mode = client.mode
-        statusText = client.statusText
+        notice = client.notice
+        micOffReason = client.micOffReason
+        micIsPaused = client.micIsPaused
         lastRequestFailed = client.lastRequestFailed
         canUndo = client.canUndoInsertion
     }

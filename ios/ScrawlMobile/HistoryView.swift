@@ -28,10 +28,12 @@ struct HistoryView: View {
                 }
             } footer: {
                 if !model.history.isEmpty {
-                    Text("Scrawl keeps your last 100 dictations on this iPhone. Tap one to copy it.")
+                    Text(footerText)
                 }
             }
+            .warmRows()
         }
+        .warmGroupedBackground()
         .overlay {
             if model.history.isEmpty {
                 ContentUnavailableView(
@@ -44,7 +46,7 @@ struct HistoryView: View {
             }
         }
         .searchable(text: $query)
-        .navigationTitle("Dictations")
+        .navigationTitle("History")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Clear All", role: .destructive) { confirmingClear = true }
@@ -61,6 +63,12 @@ struct HistoryView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    private var footerText: String {
+        let kept = "Scrawl keeps your last 100 dictations on this iPhone. Tap one to copy it."
+        guard model.lifetimeWords > 0 else { return kept }
+        return "\(model.lifetimeWords.formatted(.number.grouping(.automatic))) words dictated so far. " + kept
     }
 
     private var records: [TranscriptRecord] {
@@ -107,18 +115,19 @@ private struct HistoryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(record.text)
+                .foregroundStyle(Palette.ink)
                 .lineLimit(4)
             HStack(spacing: 4) {
                 Text(details)
                 Spacer(minLength: 8)
                 if copied {
                     Label("Copied", systemImage: "checkmark")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Palette.ready)
                         .transition(.opacity)
                 }
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.ink2)
             .animation(.default, value: copied)
         }
     }

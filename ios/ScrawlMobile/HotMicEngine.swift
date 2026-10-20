@@ -30,6 +30,8 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
         var sampleRate: Double
         var frames: AVAudioFramePosition = 0
         var droppedBuffers = 0
+        /// Loudest sample so far, so the log can tell a silent mic from a quiet speaker.
+        var peak: Float = 0
     }
 
     var onLostMicrophone: ((String) -> Void)?
@@ -108,7 +110,11 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
         guard let finished = detachSink() else { return nil }
         finished.file.close()
         let seconds = Double(finished.frames) / finished.sampleRate
-        log.record("captureEnded", ["seconds": seconds, "droppedBuffers": finished.droppedBuffers])
+        log.record("captureEnded", [
+            "seconds": seconds,
+            "droppedBuffers": finished.droppedBuffers,
+            "peak": (Double(finished.peak) * 1000).rounded() / 1000,
+        ])
         guard finished.frames > 0 else {
             try? FileManager.default.removeItem(at: finished.url)
             return nil
@@ -183,6 +189,11 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
         do {
             try current.file.write(from: buffer)
             current.frames += AVAudioFramePosition(buffer.frameLength)
+            if let channel = buffer.floatChannelData?[0] {
+                for index in 0..<Int(buffer.frameLength) {
+                    current.peak = max(current.peak, abs(channel[index]))
+                }
+            }
         } catch {
             current.droppedBuffers += 1
         }

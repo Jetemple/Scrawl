@@ -30,6 +30,7 @@ targets:
     sources:
       - ScrawlMobile
       - Shared
+      - Design
     dependencies:
       - target: ScrawlKeyboard
       - target: ScrawlWidgets
@@ -81,6 +82,7 @@ targets:
     platform: iOS
     sources:
       - ScrawlKeyboard
+      - Design
     dependencies:
       - package: Scrawl
         product: DictationBridge

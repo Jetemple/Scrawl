@@ -21,11 +21,13 @@ struct DictionaryView: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Button("Add", action: addTerm)
+                        .tint(Palette.coralText)
                         .disabled(newTerm.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             } footer: {
                 Text("Words added here are recognized exactly as spelled, like product or project names the model wouldn't otherwise get right.")
             }
+            .warmRows()
             Section {
                 ForEach(terms, id: \.value) { term in
                     Text(term.value)
@@ -35,17 +37,19 @@ struct DictionaryView: View {
             } header: {
                 Text("Words")
             }
+            .warmRows()
             Section {
                 HStack {
                     TextField("Heard", text: $heardText)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Text("→")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.ink2)
                     TextField("Replace with", text: $correctText)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Button("Add", action: addCorrection)
+                        .tint(Palette.coralText)
                         .disabled(addCorrectionDisabled)
                 }
             } header: {
@@ -53,18 +57,21 @@ struct DictionaryView: View {
             } footer: {
                 Text("When the model hears one thing but you said another, add the pair here. For example, Heard \"Andrew\" Replace with \"Anduril\".")
             }
+            .warmRows()
             Section {
                 ForEach(corrections, id: \.wrong) { entry in
                     HStack {
                         Text(entry.wrong)
                         Text("→")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.ink2)
                         Text(entry.correct)
                     }
                 }
                 .onDelete(perform: deleteCorrections)
             }
+            .warmRows()
         }
+        .warmGroupedBackground()
         .navigationTitle("Dictionary")
         .alert("Rename term", isPresented: editingBinding) {
             TextField("Word or phrase", text: $editedValue)

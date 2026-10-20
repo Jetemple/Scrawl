@@ -49,7 +49,8 @@ public final class KeyboardClient {
         var startedRecording: Bool
     }
     private var press: Press?
-    private var notice: String?
+    /// The latest hint or problem from a tap or a result, until the next tap clears it.
+    public private(set) var notice: String?
     /// What the last dictation put in the field, spacing included, until it's undone or the
     /// keyboard goes away.
     private var lastInsertion: String?
@@ -87,6 +88,17 @@ public final class KeyboardClient {
         case .loading: Self.modelLoadingMessage
         default: nil
         }
+    }
+
+    /// The app's reason for turning the mic off, while the keyboard shows it off.
+    public var micOffReason: String? {
+        mode == .needsArm ? state.message : nil
+    }
+
+    /// True when the app paused the mic (a call or another app took the audio) rather than
+    /// turning it off.
+    public var micIsPaused: Bool {
+        mode == .needsArm && state.phase == .paused
     }
 
     /// Darwin notifications arrive on the main thread.
