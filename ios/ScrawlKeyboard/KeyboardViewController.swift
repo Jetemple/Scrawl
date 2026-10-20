@@ -33,4 +33,14 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         model.becameHidden()
     }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        model.textChanged()
+    }
+
+    override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        model.textChanged()
+    }
 }

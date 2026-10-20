@@ -46,6 +46,11 @@ final class KeyboardModeTests: XCTestCase {
         XCTAssertEqual(KeyboardMode.resolve(hasFullAccess: true, state: state(.loading), now: now), .loading)
     }
 
+    /// A paused mic can't record, so the key offers to turn it on, same as an idle one.
+    func testAPausedMicNeedsArming() {
+        XCTAssertEqual(KeyboardMode.resolve(hasFullAccess: true, state: state(.paused), now: now), .needsArm)
+    }
+
     func testStaleLoadingNeedsArming() {
         XCTAssertEqual(KeyboardMode.resolve(hasFullAccess: true, state: state(.loading, age: 6), now: now), .needsArm)
     }

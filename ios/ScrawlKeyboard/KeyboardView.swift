@@ -50,6 +50,19 @@ struct KeyboardView: View {
                         .accessibilityLabel("Cancel recording")
                     }
                     .padding(.trailing, 24)
+                } else if model.canUndo {
+                    HStack {
+                        Spacer()
+                        Button(action: model.undo) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 48, height: 48)
+                                .background(KeyStyle.functionFill, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Undo last dictation")
+                    }
+                    .padding(.trailing, 24)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -138,7 +151,7 @@ private struct MicButton: View {
                     .fill(fill)
                     .frame(width: 84, height: 84)
                     .scaleEffect(isPressed ? 0.94 : 1)
-                if mode == .ready {
+                if mode == .ready || mode == .loading {
                     Circle()
                         .stroke(KeyStyle.coral, lineWidth: 4)
                         .frame(width: 84, height: 84)
@@ -178,16 +191,18 @@ private struct MicButton: View {
 
     private var fill: Color {
         switch mode {
-        case .ready: KeyStyle.readyFill
+        // Loading looks ready: recording works while the model loads, and the status line
+        // above says the words will take a moment.
+        case .ready, .loading: KeyStyle.readyFill
         case .capturing: .red
-        case .needsArm, .needsFullAccess, .loading, .transcribing: Color(uiColor: .systemGray3)
+        case .needsArm, .needsFullAccess, .transcribing: Color(uiColor: .systemGray3)
         }
     }
 
     @ViewBuilder
     private var icon: some View {
         switch mode {
-        case .transcribing, .loading:
+        case .transcribing:
             ProgressView()
                 .tint(.white)
         default:
@@ -213,9 +228,7 @@ private struct MicButton: View {
             Text("Allow Full Access")
         case .needsArm:
             Text("Open Scrawl")
-        case .loading:
-            Text("Loading model…")
-        case .ready:
+        case .ready, .loading:
             Text("Tap or hold to dictate")
         case let .capturing(startedAt):
             TimelineView(.periodic(from: startedAt, by: 1)) { context in
@@ -230,8 +243,7 @@ private struct MicButton: View {
         switch mode {
         case .needsFullAccess: "Allow Full Access"
         case .needsArm: "Open Scrawl to turn on the mic"
-        case .loading: "Loading the speech model"
-        case .ready: "Start dictation"
+        case .ready, .loading: "Start dictation"
         case .capturing: "Stop dictation"
         case .transcribing: "Transcribing"
         }

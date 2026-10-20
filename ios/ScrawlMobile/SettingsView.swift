@@ -1,10 +1,10 @@
 import DictionaryStore
 import SwiftUI
-import TranscriptionCore
 import WritingStyle
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showsSetup = false
 
     var body: some View {
         Form {
@@ -82,24 +82,29 @@ struct SettingsView: View {
                 Text("The mic's status in the Dynamic Island and on the Lock Screen. Turning it off hides the activity; dictation keeps working.")
             }
             Section {
-                ForEach(TranscriptionEngine.all) { engine in
-                    engineRow(engine)
+                Button {
+                    showsSetup = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Setup guide", systemImage: "checklist")
+                        Text("The speech model, the microphone and the keyboard.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            } header: {
-                Text("Speech model")
-            } footer: {
-                Text("Each engine downloads once; sizes shown are exact on disk or approximate. Switching applies to the next dictation, never mid-recording.")
+                .foregroundStyle(.primary)
             }
-            SetupSection()
-            SelfTestSection()
             Section {
-                NavigationLink("Bake-off") {
-                    BenchView()
+                NavigationLink {
+                    DeveloperView()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Developer", systemImage: "hammer")
+                        Text("Other speech models, the self-test and the bake-off.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            } header: {
-                Text("Diagnostics")
-            } footer: {
-                Text("Compare Parakeet with WhisperKit and Apple's own recognizer on your voice.")
             }
             Section {
                 EmptyView()
@@ -108,62 +113,9 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-    }
-
-    private func engineRow(_ engine: TranscriptionEngine) -> some View {
-        HStack {
-            Button(action: { model.selectEngine(engine.modelID) }) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(engine.displayName)
-                        Text("\(engine.blurb) \(sizeText(engine)).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    engineStatus(engine)
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(model.selectedEngineID == engine.modelID)
+        .fullScreenCover(isPresented: $showsSetup) {
+            SetupView(isFirstRun: false)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if model.selectedEngineID != engine.modelID, model.transcription.canDelete(engine.modelID) {
-                Button("Delete", role: .destructive) {
-                    Task { await model.deleteEngine(engine.modelID) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func engineStatus(_ engine: TranscriptionEngine) -> some View {
-        if model.selectedEngineID == engine.modelID {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-        } else {
-            switch model.engineStates[engine.modelID] ?? .missing {
-            case .ready:
-                Image(systemName: "circle")
-                    .foregroundStyle(.secondary)
-            case .missing:
-                Image(systemName: "arrow.down.circle")
-                    .foregroundStyle(.secondary)
-            case .downloading:
-                ProgressView()
-            case .failed:
-                Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.red)
-                    .accessibilityLabel("Download failed. Tap to retry.")
-            }
-        }
-    }
-
-    private func sizeText(_ engine: TranscriptionEngine) -> String {
-        if let bytes = model.transcription.diskSize(for: engine.modelID) {
-            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-        }
-        return engine.downloadSize
     }
 
     private var dictionaryCountText: String {

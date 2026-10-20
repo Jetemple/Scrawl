@@ -9,6 +9,9 @@ private final class FakeEngine: CaptureEngine {
     private(set) var beginCount = 0
     private(set) var cancelCount = 0
     private(set) var disarmCount = 0
+    private(set) var pauseCount = 0
+    private(set) var resumeCount = 0
+    var resumeError: Error?
     private(set) var lastBeginURL: URL?
 
     func beginCapture(to url: URL) throws {
@@ -35,6 +38,19 @@ private final class FakeEngine: CaptureEngine {
     func disarm() {
         disarmCount += 1
         isArmed = false
+    }
+
+    func pause() {
+        pauseCount += 1
+        isArmed = false
+    }
+
+    func resume() throws {
+        if let resumeError {
+            throw resumeError
+        }
+        resumeCount += 1
+        isArmed = true
     }
 }
 
@@ -366,23 +382,6 @@ final class DictationHostTests: XCTestCase {
         XCTAssertEqual(h.host.unfinishedClips().count, 1)
     }
 
-    func testLoadingPublishesAndHoldsStartUntilTheModelIsReady() throws {
-        let h = makeHarness()
-        h.host.engineIsLoading()
-        XCTAssertEqual(h.host.state.phase, .loading)
-        XCTAssertEqual(h.store.readState().phase, .loading)
-        XCTAssertEqual(h.signals.posted.last, .stateChanged)
-
-        try h.issueRequest()
-        h.signals.fire(.startCapture)
-        XCTAssertEqual(h.engine.beginCount, 0, "a start during loading must not begin a capture")
-
-        h.host.engineDidArm()
-        h.signals.fire(.startCapture)
-        XCTAssertEqual(h.engine.beginCount, 1)
-        XCTAssertEqual(h.host.state.phase, .capturing)
-    }
-
     func testLoadingKeepsTheHeartbeatAndNeverIdlesOut() {
         let h = makeHarness()
         h.host.engineIsLoading()
@@ -533,5 +532,299 @@ final class DictationHostTests: XCTestCase {
         await h.host.retry(clip)
 
         XCTAssertEqual(h.transcriber.lastAudio?.hostBundleID, "com.apple.mobilenotes")
+    }
+}
+
+/// Dictating while the speech model is still loading.
+extension DictationHostTests {
+    func testLoadingIsPublishedToTheKeyboard() {
+        let h = makeHarness()
+
+        h.host.engineIsLoading()
+
+        XCTAssertEqual(h.host.state.phase, .loading)
+        XCTAssertEqual(h.store.readState().phase, .loading)
+        XCTAssertEqual(h.signals.posted.last, .stateChanged)
+    }
+
+    func testAStartWhileTheModelLoadsRecordsRightAway() throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        let request = try h.issueRequest()
+
+        h.signals.fire(.startCapture)
+
+        XCTAssertEqual(h.engine.beginCount, 1)
+        XCTAssertEqual(h.host.state.phase, .capturing)
+        XCTAssertEqual(h.host.state.requestID, request.id)
+    }
+
+    func testTheModelBecomingReadyLeavesARunningCaptureAlone() throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        let request = try h.issueRequest()
+        h.signals.fire(.startCapture)
+
+        h.host.engineDidArm()
+
+        XCTAssertEqual(h.host.state.phase, .capturing)
+        XCTAssertEqual(h.host.state.requestID, request.id)
+        XCTAssertEqual(h.store.readState().phase, .capturing)
+    }
+
+    func testAStopWhileTheModelLoadsTranscribesOnceItIsReady() async throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        let (request, _) = try h.startCaptureWithAudio()
+
+        h.signals.fire(.stopCapture)
+        await settle()
+
+        XCTAssertEqual(h.host.state.phase, .transcribing)
+        XCTAssertNil(h.transcriber.lastAudio, "the model is still loading, so nothing is transcribed yet")
+        XCTAssertNil(h.mailbox.consume(requestID: request.id, now: h.clock.now))
+
+        h.host.engineDidArm()
+        await h.host.stopTask?.value
+
+        XCTAssertEqual(h.mailbox.consume(requestID: request.id, now: h.clock.now)?.text, "hello world")
+        XCTAssertEqual(h.host.state.phase, .armed)
+    }
+
+    func testCancellingWhileTheModelLoadsGoesBackToLoading() throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        try h.issueRequest()
+        h.signals.fire(.startCapture)
+
+        h.signals.fire(.cancelCapture)
+
+        XCTAssertEqual(h.host.state.phase, .loading)
+    }
+
+    func testACaptureWithNoAudioWhileTheModelLoadsGoesBackToLoading() async throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        try h.issueRequest()
+        h.signals.fire(.startCapture)
+        try FileManager.default.removeItem(at: XCTUnwrap(h.engine.lastBeginURL))
+
+        await h.host.stopCapture()
+
+        XCTAssertEqual(h.host.state.phase, .loading)
+    }
+
+    func testDisarmWhileWaitingForTheModelKeepsTheAudioAndSaysSo() async throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        let (request, audio) = try h.startCaptureWithAudio()
+        h.signals.fire(.stopCapture)
+        await settle()
+
+        h.host.disarm(message: "The mic was interrupted.")
+        await h.host.stopTask?.value
+
+        XCTAssertEqual(
+            h.mailbox.consume(requestID: request.id, now: h.clock.now)?.errorMessage,
+            "The mic was interrupted. Your words are saved in Scrawl."
+        )
+        XCTAssertNil(h.transcriber.lastAudio)
+        XCTAssertEqual(h.host.state.phase, .idle)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.fileURL.path))
+        XCTAssertEqual(h.host.unfinishedClips().count, 1)
+        XCTAssertEqual(h.signals.posted.last, .resultReady)
+    }
+
+    /// Lets a just-started `stopTask` run until it finishes or suspends.
+    private func settle() async {
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+    }
+}
+
+/// A call, Siri, or another app taking the mic for a while.
+extension DictationHostTests {
+    func testAnInterruptionPausesTheMicInsteadOfTurningItOff() {
+        let h = makeHarness()
+
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        XCTAssertEqual(h.host.state.phase, .paused)
+        XCTAssertEqual(h.host.state.message, "A call or another app took the mic.")
+        XCTAssertEqual(h.store.readState().phase, .paused)
+        XCTAssertEqual(h.engine.pauseCount, 1)
+        XCTAssertEqual(h.engine.disarmCount, 0)
+    }
+
+    func testTheMicComesBackWhenTheInterruptionEnds() throws {
+        let h = makeHarness()
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        h.host.interruptionEnded()
+
+        XCTAssertEqual(h.engine.resumeCount, 1)
+        XCTAssertEqual(h.host.state.phase, .armed)
+        XCTAssertNil(h.host.state.message)
+        try h.issueRequest()
+        h.signals.fire(.startCapture)
+        XCTAssertEqual(h.host.state.phase, .capturing)
+    }
+
+    func testAStartWhilePausedIsIgnored() throws {
+        let h = makeHarness()
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+        try h.issueRequest()
+
+        h.signals.fire(.startCapture)
+
+        XCTAssertEqual(h.engine.beginCount, 0)
+        XCTAssertEqual(h.host.state.phase, .paused)
+    }
+
+    func testAnInterruptionDuringCaptureKeepsTheAudioAndSaysSo() throws {
+        let h = makeHarness()
+        let (request, audio) = try h.startCaptureWithAudio()
+
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        XCTAssertEqual(
+            h.mailbox.consume(requestID: request.id, now: h.clock.now)?.errorMessage,
+            "A call or another app took the mic. Your words are saved in Scrawl."
+        )
+        XCTAssertEqual(h.host.state.phase, .paused)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.fileURL.path))
+        XCTAssertEqual(h.host.unfinishedClips().first?.duration, 2.5)
+        XCTAssertEqual(h.signals.posted.last, .resultReady)
+    }
+
+    func testAMicThatCannotComeBackTurnsOff() {
+        let h = makeHarness()
+        h.engine.resumeError = MicBusy()
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        h.host.interruptionEnded()
+
+        XCTAssertEqual(h.host.state.phase, .idle)
+        XCTAssertEqual(h.host.state.message, "The mic couldn't turn back on. Open Scrawl to turn it on.")
+        XCTAssertEqual(h.engine.disarmCount, 1)
+    }
+
+    func testAPausedMicStillTurnsOffAtTheIdleTimeout() {
+        let h = makeHarness()
+        h.clock.advance(100)
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        h.clock.advance(79)
+        h.host.tick()
+        XCTAssertEqual(h.host.state.phase, .paused)
+
+        h.clock.advance(1)
+        h.host.tick()
+        XCTAssertEqual(h.host.state.phase, .idle)
+        XCTAssertEqual(h.host.state.message, "Mic turned off after 3 minutes idle.")
+    }
+
+    /// iOS suspends the app during a long call, so no tick runs before the call ends.
+    func testAnInterruptionThatOutlastsTheIdleTimeoutLeavesTheMicOff() {
+        let h = makeHarness()
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+        h.clock.advance(180)
+
+        h.host.interruptionEnded()
+
+        XCTAssertEqual(h.engine.resumeCount, 0)
+        XCTAssertEqual(h.host.state.phase, .idle)
+        XCTAssertEqual(h.host.state.message, "Mic turned off after 3 minutes idle.")
+    }
+
+    func testAPauseDoesNotPostponeTheIdleDeadline() {
+        let h = makeHarness()
+        let armedAt = h.clock.now
+        h.clock.advance(100)
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+        XCTAssertEqual(h.host.idleDeadline, armedAt.addingTimeInterval(180))
+        h.clock.advance(50)
+
+        h.host.interruptionEnded()
+
+        XCTAssertEqual(h.host.state.phase, .armed)
+        XCTAssertEqual(h.host.idleDeadline, armedAt.addingTimeInterval(180))
+    }
+
+    func testTheModelFinishingItsLoadDuringAPauseDoesNotTurnTheMicOn() {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        h.host.engineDidArm()
+        XCTAssertEqual(h.host.state.phase, .paused)
+
+        h.host.interruptionEnded()
+        XCTAssertEqual(h.host.state.phase, .armed)
+    }
+
+    func testAnInterruptionWhileTranscribingStillDeliversTheText() async throws {
+        let h = makeHarness()
+        h.host.engineIsLoading()
+        let (request, _) = try h.startCaptureWithAudio()
+        h.signals.fire(.stopCapture)
+        await settle()
+
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+        XCTAssertEqual(h.host.state.phase, .transcribing)
+
+        h.host.engineDidArm()
+        await h.host.stopTask?.value
+
+        XCTAssertEqual(h.mailbox.consume(requestID: request.id, now: h.clock.now)?.text, "hello world")
+        XCTAssertEqual(h.host.state.phase, .paused)
+        XCTAssertEqual(h.host.state.message, "A call or another app took the mic.")
+    }
+
+    func testTurningTheMicOffWhilePausedStaysOffWhenTheInterruptionEnds() {
+        let h = makeHarness()
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        h.signals.fire(.disarm)
+        h.host.interruptionEnded()
+
+        XCTAssertEqual(h.engine.disarmCount, 1)
+        XCTAssertEqual(h.engine.resumeCount, 0)
+        XCTAssertEqual(h.host.state.phase, .idle)
+    }
+
+    /// Jack opens the app mid-pause and turns the mic on himself.
+    func testTurningTheMicOnByHandEndsThePause() {
+        let h = makeHarness()
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        h.engine.isArmed = true
+        h.host.engineIsLoading()
+        h.host.engineDidArm()
+        XCTAssertEqual(h.host.state.phase, .armed)
+        XCTAssertFalse(h.host.isPaused)
+
+        h.host.interruptionEnded()
+        XCTAssertEqual(h.engine.resumeCount, 0)
+    }
+
+    func testAnInterruptionEndingWithoutAPauseDoesNothing() {
+        let h = makeHarness()
+
+        h.host.interruptionEnded()
+
+        XCTAssertEqual(h.engine.resumeCount, 0)
+        XCTAssertEqual(h.host.state.phase, .armed)
+    }
+
+    func testAnInterruptionWhileTheMicIsOffDoesNothing() {
+        let h = makeHarness()
+        h.host.disarm()
+
+        h.host.engineWasInterrupted(message: "A call or another app took the mic.")
+
+        XCTAssertEqual(h.engine.pauseCount, 0)
+        XCTAssertEqual(h.host.state.phase, .idle)
     }
 }

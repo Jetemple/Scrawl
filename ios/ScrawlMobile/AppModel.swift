@@ -174,6 +174,12 @@ final class AppModel: ObservableObject {
         engine.onLostMicrophone = { [weak self] reason in
             MainActor.assumeIsolated { self?.host.disarm(message: reason) }
         }
+        engine.onInterrupted = { [weak self] reason in
+            MainActor.assumeIsolated { self?.host.engineWasInterrupted(message: reason) }
+        }
+        engine.onInterruptionEnded = { [weak self] in
+            MainActor.assumeIsolated { self?.host.interruptionEnded() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.host.tick()
@@ -242,19 +248,17 @@ final class AppModel: ObservableObject {
     /// Bounces back to whatever app requested the mic. Called as soon as the app is visible and
     /// the mic is armed, so Jack does not have to tap the breadcrumb himself. A no-op once a
     /// return has already happened or been given up on for this arm.
-    func returnToKeyboardApp() {
+    func returnToKeyboardApp() async {
         guard returnPending, engine.isArmed else { return }
         returnPending = false
-        guard returnsToPreviousApp else {
-            returnTo = nil
-            return
-        }
-        if let route = AppSwitcher.returnToPreviousApp(fallbackBundleID: returnTo) {
+        let fallbackBundleID = returnTo
+        returnTo = nil
+        guard returnsToPreviousApp else { return }
+        if let route = await AppSwitcher.returnToPreviousApp(fallbackBundleID: fallbackBundleID) {
             log.record("returned", ["route": route.rawValue])
         } else {
             log.record("returnFailed")
         }
-        returnTo = nil
     }
 
     func arm() async {
@@ -264,7 +268,7 @@ final class AppModel: ObservableObject {
             // The system breadcrumb may need a moment after the app opens before it is valid.
             try? await Task.sleep(for: .milliseconds(300))
             guard armAttemptGeneration.isCurrent(attempt) else { return }
-            returnToKeyboardApp()
+            await returnToKeyboardApp()
             await armTask.value
             return
         }
@@ -274,7 +278,7 @@ final class AppModel: ObservableObject {
             // The system breadcrumb may need a moment after the app opens before it is valid.
             try? await Task.sleep(for: .milliseconds(300))
             guard armAttemptGeneration.isCurrent(attempt) else { return }
-            returnToKeyboardApp()
+            await returnToKeyboardApp()
             return
         }
         guard transcription.isModelReady else {
@@ -308,13 +312,14 @@ final class AppModel: ObservableObject {
             // The system breadcrumb may need a moment after the app opens before it is valid.
             try? await Task.sleep(for: .milliseconds(300))
             guard armAttemptGeneration.isCurrent(attempt), !Task.isCancelled else { return }
-            returnToKeyboardApp()
-            // A cold model load takes ~20 s. The host stays loading (keyboard queues the tap
-            // and shows "Loading model...") until the model answers, so no dictation can start
-            // before Parakeet is ready.
+            await returnToKeyboardApp()
+            // A cold model load takes ~20 s. The host stays loading until the model answers.
+            // Dictation can start in the meantime; the host holds the clip and transcribes it
+            // once `engineDidArm()` says the model is ready.
             let startedAt = Date()
             await ensureWarm()
-            guard armAttemptGeneration.isCurrent(attempt), engine.isArmed else { return }
+            // A mic paused mid-load still needs to hear that the model is ready.
+            guard armAttemptGeneration.isCurrent(attempt), engine.isArmed || host.isPaused else { return }
             log.record("modelWarm", ["ms": Int(Date().timeIntervalSince(startedAt) * 1000)])
             host.engineDidArm()
         }
@@ -419,28 +424,37 @@ final class AppModel: ObservableObject {
         if case .downloading = engineStates[modelID] {
             return
         }
-        engineStates[modelID] = .downloading(nil)
+        setEngineState(.downloading(nil), for: modelID)
         log.record("modelDownloadStarted", ["engine": modelID])
         do {
             try await transcription.prepareEngine(modelID) { fraction in
                 Task { @MainActor [weak self] in
                     guard let self, case .downloading = engineStates[modelID] else { return }
-                    engineStates[modelID] = .downloading(fraction)
+                    setEngineState(.downloading(fraction), for: modelID)
                 }
             }
             if transcription.isEngineReady(modelID) {
-                engineStates[modelID] = .ready
+                setEngineState(.ready, for: modelID)
                 log.record("modelReady", ["engine": modelID])
                 selectEngine(modelID)
             } else {
-                engineStates[modelID] = .failed("The download finished but the model files are incomplete.")
+                setEngineState(.failed("The download finished but the model files are incomplete."), for: modelID)
                 log.record("modelDownloadFailed", ["error": "cacheIncomplete", "engine": modelID])
             }
         } catch {
-            engineStates[modelID] = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            setEngineState(
+                .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription),
+                for: modelID
+            )
             log.record("modelDownloadFailed", ["error": String(describing: error), "engine": modelID])
         }
-        if modelID == selectedEngineID, let state = engineStates[modelID] {
+    }
+
+    /// The selected engine's state is also what the main screen and setup show, so a download
+    /// has to report there as it goes, not only when it ends.
+    private func setEngineState(_ state: ModelState, for modelID: String) {
+        engineStates[modelID] = state
+        if modelID == selectedEngineID {
             modelState = state
         }
     }
@@ -559,10 +573,13 @@ final class AppModel: ObservableObject {
             justArmedFromKeyboard = false
             invalidateArmAttempts()
         }
+        if state.phase == .paused {
+            justArmedFromKeyboard = false
+        }
         if state.phase == .loading, armingFromKeyboard, UIApplication.shared.applicationState == .active {
             justArmedFromKeyboard = true
         }
-        if state.phase == .armed || state.phase == .idle {
+        if state.phase == .armed || state.phase == .idle || state.phase == .paused {
             refreshLists()
         }
         if state.phase == .armed {

@@ -17,18 +17,24 @@ public final class KeyboardClient {
     /// Holds shorter than this are treated as a tap: recording continues until the next tap.
     /// Holds at or past this are treated as hold-to-talk: releasing stops the recording.
     public static let holdThreshold: TimeInterval = 0.4
+    /// How long after a recording starts by itself a hidden keyboard still counts as the trip to
+    /// the app. Later than this, Jack left.
+    public static let autoStartRetryWindow: TimeInterval = 3
     private static let armIntentKey = "armIntentAt"
-    private static let modelOptimizationMessage =
-        "Optimizing speech model. First launch after an update can take about 20 seconds."
+    private static let modelLoadingMessage =
+        "The speech model is still loading. Start talking and your words appear when it's ready."
 
     public private(set) var mode: KeyboardMode = .needsArm
     public private(set) var pendingRequestID: UUID?
     public var hasFullAccess: () -> Bool = { false }
     public var textBeforeCursor: () -> String? = { nil }
+    public var textAfterCursor: () -> String? = { nil }
     /// The app this keyboard is typing into, stamped on each request so the app can use that
     /// app's writing style. `KeyboardModel` supplies it from `HostApp.lookUp`.
     public var hostBundleID: () -> String? = { nil }
     public var onInsert: ((String) -> Void)?
+    /// Deletes this many characters before the cursor.
+    public var onDelete: ((Int) -> Void)?
     public var onChange: (() -> Void)?
 
     private let store: SharedStateStore?
@@ -44,8 +50,20 @@ public final class KeyboardClient {
     }
     private var press: Press?
     private var notice: String?
+    /// What the last dictation put in the field, spacing included, until it's undone or the
+    /// keyboard goes away.
+    private var lastInsertion: String?
+    /// The text after the cursor when the last dictation went in. Typing at the cursor leaves it
+    /// alone; moving the cursor or the field changes it.
+    private var textAfterLastInsertion = ""
+    /// When the mic tap that led to the pending recording asked for the app, if that recording
+    /// started by itself and Jack hasn't touched the mic since.
+    private var autoStartIntentAt: TimeInterval?
     public private(set) var lastRequestFailed = false
     private var isVisible = false
+    /// The app hears a cancel a moment after it's posted. Until then the state still reads
+    /// `capturing`, and this keeps the keyboard from taking that recording back over.
+    private var cancelledRequestID: UUID?
 
     /// `directory` is the App Group container, nil when the keyboard can't reach it.
     public init(
@@ -66,7 +84,7 @@ public final class KeyboardClient {
         if let notice { return notice }
         return switch mode {
         case .needsArm: state.message
-        case .loading: Self.modelOptimizationMessage
+        case .loading: Self.modelLoadingMessage
         default: nil
         }
     }
@@ -86,15 +104,27 @@ public final class KeyboardClient {
         refresh()
     }
 
-    /// The keyboard is going away. Cancel a recording it started, and drop a pending result so
-    /// the text can't land in a different field later. A finished transcript still reaches the
-    /// app's Recent list.
+    /// The keyboard is going away. A recording keeps going, unless Jack was holding the mic key,
+    /// and a keyboard that comes back while it does takes it over. Let go of the request so a result can't land in a field nobody is
+    /// looking at; a transcript that finishes meanwhile still reaches the app's Recent list.
     public func becameHidden() {
         isVisible = false
+        let wasHolding = press?.startedRecording == true
         press = nil
+        lastInsertion = nil
         guard pendingRequestID != nil else { return }
-        if mode != .transcribing {
+        if mode != .transcribing, wasHolding {
+            // Nobody can let go of a key that's gone, so the hold would turn into hands-free
+            // recording.
+            cancelledRequestID = pendingRequestID
             signals.post(.cancelCapture)
+        } else if mode != .transcribing, let autoStartIntentAt, let issuedAt = pendingIssuedAt,
+                  now().timeIntervalSince(issuedAt) <= Self.autoStartRetryWindow {
+            // The app can answer before iOS reports the trip to it, so the recording started too
+            // early. Cancel it, put the intent back, and start again when the keyboard returns.
+            cancelledRequestID = pendingRequestID
+            signals.post(.cancelCapture)
+            defaults.set(autoStartIntentAt, forKey: Self.armIntentKey)
         }
         clearPending()
     }
@@ -107,6 +137,7 @@ public final class KeyboardClient {
     public func tapMic() -> MicAction {
         reload()
         notice = nil
+        autoStartIntentAt = nil
         defer { onChange?() }
         switch mode {
         case .needsFullAccess:
@@ -118,11 +149,8 @@ public final class KeyboardClient {
             clearPending()
             defaults.set(now().timeIntervalSinceReferenceDate, forKey: Self.armIntentKey)
             return .openApp
-        case .loading:
-            defaults.set(now().timeIntervalSinceReferenceDate, forKey: Self.armIntentKey)
-            notice = "Recording starts when the model is ready."
-            return .none
-        case .ready:
+        case .ready, .loading:
+            // Recording doesn't need the speech model, so it starts while the model loads too.
             // A second tap before the app answers still means stop: Darwin notifications arrive
             // in order, so the app starts and then stops.
             if pendingRequestID == nil {
@@ -139,14 +167,15 @@ public final class KeyboardClient {
         }
     }
 
-    /// Touch-down on the mic key. Starts recording immediately if the mic is ready and idle;
-    /// otherwise behaves like the first half of a tap (opens the app, or queues while loading).
+    /// Touch-down on the mic key. Starts recording immediately if the mic is on and idle;
+    /// otherwise behaves like the first half of a tap (opens the app).
     public func pressMic() {
         lastRequestFailed = false
         reload()
+        autoStartIntentAt = nil
         defer { onChange?() }
         switch mode {
-        case .ready where pendingRequestID == nil:
+        case .ready where pendingRequestID == nil, .loading where pendingRequestID == nil:
             notice = nil
             beginCapture()
             press = Press(at: now(), startedRecording: true)
@@ -157,8 +186,8 @@ public final class KeyboardClient {
 
     /// Touch-up on the mic key. A press that started recording and was held past
     /// `holdThreshold` stops it; a quick tap leaves recording running for a second tap to stop.
-    /// A press that did not start recording (mic was off or loading) falls through to `tapMic()`
-    /// so the app still opens or the tap still queues.
+    /// A press that did not start recording (mic was off) falls through to `tapMic()` so the
+    /// app still opens.
     @discardableResult
     public func releaseMic() -> MicAction {
         guard let ended = endPress() else { return .none }
@@ -185,9 +214,29 @@ public final class KeyboardClient {
     /// The ✕ button: throw away the recording in progress.
     public func cancel() {
         guard pendingRequestID != nil else { return }
+        cancelledRequestID = pendingRequestID
         signals.post(.cancelCapture)
         clearPending()
         onChange?()
+    }
+
+    /// True while the last dictation is still the text right before the cursor, and the cursor
+    /// hasn't moved to some other copy of it.
+    public var canUndoInsertion: Bool {
+        undoCount != nil
+    }
+
+    /// The undo key: take the last dictation back out of the field.
+    public func undoInsertion() {
+        guard let count = undoCount else { return }
+        lastInsertion = nil
+        onDelete?(count)
+        onChange?()
+    }
+
+    private var undoCount: Int? {
+        guard let lastInsertion, (textAfterCursor() ?? "") == textAfterLastInsertion else { return nil }
+        return InsertionUndo.count(for: lastInsertion, before: textBeforeCursor())
     }
 
     public func appDidNotOpen() {
@@ -206,6 +255,7 @@ public final class KeyboardClient {
             notice = "Scrawl didn't respond. Try again."
             lastRequestFailed = true
         }
+        adoptRunningCapture(now: current)
         mode = KeyboardMode.resolve(hasFullAccess: store != nil && hasFullAccess(), state: state, now: current)
         startIfJustArmed(now: current)
     }
@@ -216,10 +266,23 @@ public final class KeyboardClient {
         clearPending()
         if let text = result.text, !text.isEmpty {
             notice = nil
-            onInsert?(InsertionSpacing.text(text, insertedAfter: textBeforeCursor()))
+            let inserted = InsertionSpacing.text(text, insertedAfter: textBeforeCursor())
+            lastInsertion = inserted
+            textAfterLastInsertion = textAfterCursor() ?? ""
+            onInsert?(inserted)
         } else {
             notice = result.errorMessage ?? "Nothing was transcribed."
         }
+    }
+
+    /// A recording that outlived its keyboard belongs to the one on screen now, so stopping it
+    /// here types the words here. Only while it's still recording: one that already ended was
+    /// stopped somewhere else and goes to Recent.
+    private func adoptRunningCapture(now current: Date) {
+        guard isVisible, pendingRequestID == nil, state.phase == .capturing, state.isAppResponsive(now: current),
+              let requestID = state.requestID, requestID != cancelledRequestID else { return }
+        pendingRequestID = requestID
+        pendingIssuedAt = current
     }
 
     private func startIfJustArmed(now current: Date) {
@@ -229,10 +292,13 @@ public final class KeyboardClient {
             defaults.removeObject(forKey: Self.armIntentKey)
             return
         }
-        guard isVisible, mode == .ready, pendingRequestID == nil else { return }
+        guard isVisible, mode == .ready || mode == .loading, pendingRequestID == nil else { return }
         defaults.removeObject(forKey: Self.armIntentKey)
         notice = nil
         beginCapture()
+        if pendingRequestID != nil {
+            autoStartIntentAt = intentAt.timeIntervalSinceReferenceDate
+        }
     }
 
     private func beginCapture() {
@@ -252,5 +318,6 @@ public final class KeyboardClient {
     private func clearPending() {
         pendingRequestID = nil
         pendingIssuedAt = nil
+        autoStartIntentAt = nil
     }
 }

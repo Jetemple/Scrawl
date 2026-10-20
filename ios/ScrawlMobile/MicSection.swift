@@ -9,7 +9,7 @@ struct MicSection: View {
             if model.justArmedFromKeyboard {
                 Label(
                     model.phase == .loading
-                        ? "Mic is on. Tap ◀ in the top-left corner to go back. Recording starts when the model is ready."
+                        ? "Mic is on. Tap ◀ in the top-left corner to go back. You can dictate while the model loads."
                         : "Mic is on. Tap ◀ in the top-left corner to go back.",
                     systemImage: "arrow.uturn.backward"
                 )
@@ -31,18 +31,22 @@ struct MicSection: View {
             }
             if model.isArming {
                 ProgressView("Loading model…")
-            } else if model.phase == .idle {
-                Button(action: {
-                    Task { await model.arm() }
-                }) {
-                    Text("Turn on mic")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(coral)
             } else {
-                Button("Turn off mic", role: .destructive) {
-                    model.disarm()
+                // A paused mic comes back by itself; both buttons let Jack decide sooner.
+                if model.phase == .idle || model.phase == .paused {
+                    Button(action: {
+                        Task { await model.arm() }
+                    }) {
+                        Text("Turn on mic")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(coral)
+                }
+                if model.phase != .idle {
+                    Button("Turn off mic", role: .destructive) {
+                        model.disarm()
+                    }
                 }
             }
         } header: {
@@ -63,6 +67,7 @@ struct MicSection: View {
         case .idle: "Off"
         case .loading: "On, loading model"
         case .armed: "On, ready"
+        case .paused: "Paused"
         case .capturing: "Listening"
         case .transcribing: "Transcribing"
         }

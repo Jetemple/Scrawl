@@ -13,7 +13,7 @@ public enum KeyboardMode: Equatable, Sendable {
         guard hasFullAccess else { return .needsFullAccess }
         guard state.isAppResponsive(now: now) else { return .needsArm }
         return switch state.phase {
-        case .idle: .needsArm
+        case .idle, .paused: .needsArm
         case .loading: .loading
         case .armed: .ready
         case .capturing: .capturing(startedAt: state.captureStartedAt ?? state.heartbeat)

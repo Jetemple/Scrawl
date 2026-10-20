@@ -7,11 +7,13 @@ enum HotMicError: LocalizedError {
     case noInput
     case notArmed
     case busy
+    case routeChanging
 
     var errorDescription: String? {
         switch self {
         case .permissionDenied: "Microphone access is off. Turn it on in Settings > Scrawl."
         case .noInput: "No microphone is available right now."
+        case .routeChanging: "The audio route is still changing. Try again in a moment."
         case .notArmed: "The mic is off."
         case .busy: "The mic is already recording."
         }
@@ -31,9 +33,16 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
     }
 
     var onLostMicrophone: ((String) -> Void)?
+    /// iOS took the mic for a call, Siri, or another app. The listener is expected to `pause()`.
+    var onInterrupted: ((String) -> Void)?
+    /// The interruption is over. The listener decides whether to `resume()`.
+    var onInterruptionEnded: (() -> Void)?
     private(set) var isArmed = false
+    /// Interrupted: the engine is stopped, the observers stay so the mic can come back.
+    private var isPaused = false
 
-    private let engine = AVAudioEngine()
+    /// Replaced on every start; see `startEngine()`.
+    private var engine = AVAudioEngine()
     private let session = AVAudioSession.sharedInstance()
     private let log: DiagnosticsLog
     private let lock = NSLock()
@@ -46,16 +55,36 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
 
     func arm() throws {
         guard !isArmed else { return }
-        try session.setCategory(
-            .playAndRecord,
-            mode: .default,
-            options: [.mixWithOthers, .allowBluetoothHFP, .defaultToSpeaker]
-        )
-        try session.setActive(true)
-        try startEngine()
+        try activate()
         installObservers()
+        isPaused = false
         isArmed = true
         log.record("armed", ["route": routeDescription()])
+    }
+
+    func pause() {
+        guard isArmed else { return }
+        isArmed = false
+        isPaused = true
+        cancelCapture()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        log.record("paused")
+    }
+
+    /// Runs in the background when an interruption ends there. iOS may refuse to start a
+    /// recording from the background; the error is logged and thrown so the host turns the mic off.
+    func resume() throws {
+        guard isPaused else { return }
+        do {
+            try activate()
+        } catch {
+            log.record("resumeFailed", ["error": String(describing: error)])
+            throw error
+        }
+        isPaused = false
+        isArmed = true
+        log.record("resumed", ["route": routeDescription()])
     }
 
     /// Records to exactly the file the host gives it (a `PendingClips` audio URL).
@@ -95,8 +124,9 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
     }
 
     func disarm() {
-        guard isArmed else { return }
+        guard isArmed || isPaused else { return }
         isArmed = false
+        isPaused = false
         cancelCapture()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
@@ -107,10 +137,32 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
 
     // MARK: - Engine
 
+    private func activate() throws {
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.mixWithOthers, .allowBluetoothHFP, .defaultToSpeaker]
+        )
+        try session.setActive(true)
+        try startEngine()
+    }
+
+    /// Starts on a fresh engine. A long-lived engine keeps the input format of the route it last
+    /// ran on, and once the hardware rate has moved (CarPlay is 24 kHz, the built-in mic 48 kHz)
+    /// `installTap` raises an Objective-C exception that Swift cannot catch, aborting the app.
     private func startEngine() throws {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw HotMicError.noInput }
+        // The same check `installTap` makes, as a thrown error instead of a crash.
+        let hardwareRate = input.inputFormat(forBus: 0).sampleRate
+        guard format.sampleRate == hardwareRate else {
+            log.record("formatMismatch", ["tapRate": format.sampleRate, "hardwareRate": hardwareRate])
+            throw HotMicError.routeChanging
+        }
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
             self?.handle(buffer)
         }
@@ -154,6 +206,8 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
     // MARK: - Interruptions
 
     private func installObservers() {
+        // A paused mic still has its observers; arming it again must not double them.
+        removeObservers()
         let center = NotificationCenter.default
         observers = [
             center.addObserver(
@@ -161,17 +215,16 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
                 object: session,
                 queue: .main
             ) { [weak self] note in
-                guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      AVAudioSession.InterruptionType(rawValue: raw) == .began
-                else { return }
-                self?.lose("The mic was interrupted by a call or another app.")
+                self?.handleInterruption(note)
             },
+            // Not bound to `engine`: it is replaced on every start, and a retired one may still post.
             center.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
-                object: engine,
+                object: nil,
                 queue: .main
-            ) { [weak self] _ in
-                self?.handleConfigurationChange()
+            ) { [weak self] note in
+                guard let self, note.object as AnyObject? === engine else { return }
+                handleConfigurationChange()
             },
             center.addObserver(
                 forName: AVAudioSession.mediaServicesWereResetNotification,
@@ -190,6 +243,30 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
         observers = []
     }
 
+    /// An interruption pauses the mic instead of turning it off, so it can come back by itself
+    /// when the call or other app is done. iOS does not always send the end.
+    private func handleInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            guard isArmed else { return }
+            log.record("interrupted", ["reason": note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 0])
+            onInterrupted?("A call or another app took the mic.")
+            // The engine is stopped either way; make sure this side knows it.
+            pause()
+        case .ended:
+            guard isPaused else { return }
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            log.record("interruptionEnded", [
+                "shouldResume": AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume),
+            ])
+            onInterruptionEnded?()
+        @unknown default:
+            break
+        }
+    }
+
     /// A route change (AirPods connecting, say) stops the engine. Between dictations, restart
     /// it on the new route. Mid-dictation the file's format may no longer match, so give up.
     private func handleConfigurationChange() {
@@ -198,7 +275,6 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
             lose("The audio route changed while recording.")
             return
         }
-        engine.inputNode.removeTap(onBus: 0)
         do {
             try startEngine()
             log.record("engineRestarted", ["route": routeDescription()])
@@ -210,7 +286,7 @@ final class HotMicEngine: CaptureEngine, @unchecked Sendable {
     /// Tells the app first (it deposits an error for any open request), then tears down.
     /// `isArmed` stays true until `disarm()` so the teardown is not skipped.
     private func lose(_ reason: String) {
-        guard isArmed else { return }
+        guard isArmed || isPaused else { return }
         log.record("lostMicrophone", ["reason": reason])
         onLostMicrophone?(reason)
         disarm()

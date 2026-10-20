@@ -8,6 +8,8 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var mode: KeyboardMode = .needsArm
     @Published private(set) var statusText: String?
     @Published private(set) var lastRequestFailed = false
+    /// True while the last dictation is still right before the cursor, so the undo key shows.
+    @Published private(set) var canUndo = false
     @Published var showsGlobe = true
     /// The current app's style, or nil when the chip should hide (no full access or unknown app).
     @Published private(set) var appStyle: WritingStyle?
@@ -28,8 +30,14 @@ final class KeyboardModel: ObservableObject {
         client = KeyboardClient(directory: BridgeConstants.appGroupDirectory(), signals: DarwinNotifier())
         client.hasFullAccess = { [weak controller] in controller?.hasFullAccess ?? false }
         client.textBeforeCursor = { [weak controller] in controller?.textDocumentProxy.documentContextBeforeInput }
+        client.textAfterCursor = { [weak controller] in controller?.textDocumentProxy.documentContextAfterInput }
         client.hostBundleID = { [weak self] in self?.resolvedHostBundleID() }
         client.onInsert = { [weak controller] text in controller?.textDocumentProxy.insertText(text) }
+        client.onDelete = { [weak controller] count in
+            for _ in 0..<count {
+                controller?.textDocumentProxy.deleteBackward()
+            }
+        }
         client.onChange = { [weak self] in self?.sync() }
         client.startListening()
     }
@@ -146,6 +154,16 @@ final class KeyboardModel: ObservableObject {
         client.cancel()
     }
 
+    func undo() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        client.undoInsertion()
+    }
+
+    /// The field's text or cursor moved, which can turn the undo key on or off.
+    func textChanged() {
+        sync()
+    }
+
     func insertSpace() {
         controller?.textDocumentProxy.insertText(" ")
     }
@@ -200,5 +218,6 @@ final class KeyboardModel: ObservableObject {
         mode = client.mode
         statusText = client.statusText
         lastRequestFailed = client.lastRequestFailed
+        canUndo = client.canUndoInsertion
     }
 }

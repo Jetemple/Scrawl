@@ -21,11 +21,11 @@ enum AppSwitcher {
     private static let previousAppDestination: UInt = 0
 
     @MainActor
-    static func returnToPreviousApp(fallbackBundleID: String?) -> Route? {
+    static func returnToPreviousApp(fallbackBundleID: String?) async -> Route? {
         if breadcrumbBundleID() != nil, sendBreadcrumb() {
             return .breadcrumb
         }
-        if let fallbackBundleID, ArmLink.isReturnable(fallbackBundleID), openViaWorkspace(fallbackBundleID) {
+        if let fallbackBundleID, ArmLink.isReturnable(fallbackBundleID), await openViaWorkspace(fallbackBundleID) {
             return .workspace
         }
         return nil
@@ -67,8 +67,18 @@ enum AppSwitcher {
         return app.value(forKey: key) as AnyObject?
     }
 
-    @MainActor
-    private static func openViaWorkspace(_ bundleID: String) -> Bool {
+    /// `openApplicationWithBundleID:` waits on a synchronous XPC reply until the other app is in
+    /// front, over a second on device. Off the main thread, so Scrawl does not hang while iOS
+    /// switches apps.
+    private static func openViaWorkspace(_ bundleID: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: openViaWorkspaceBlocking(bundleID))
+            }
+        }
+    }
+
+    private static func openViaWorkspaceBlocking(_ bundleID: String) -> Bool {
         guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") else { return false }
         let defaultWorkspaceSelector = NSSelectorFromString("defaultWorkspace")
         guard (workspaceClass as AnyObject).responds(to: defaultWorkspaceSelector),

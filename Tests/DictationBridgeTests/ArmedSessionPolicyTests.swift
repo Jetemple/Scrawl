@@ -15,7 +15,12 @@ final class ArmedSessionPolicyTests: XCTestCase {
         XCTAssertTrue(policy.shouldDisarm(phase: .armed, lastActivity: start, now: start.addingTimeInterval(180)))
     }
 
-    func testOnlyArmedPhaseDisarms() {
+    func testAPausedMicIdlesOutLikeAnArmedOne() {
+        XCTAssertFalse(policy.shouldDisarm(phase: .paused, lastActivity: start, now: start.addingTimeInterval(179)))
+        XCTAssertTrue(policy.shouldDisarm(phase: .paused, lastActivity: start, now: start.addingTimeInterval(180)))
+    }
+
+    func testOtherPhasesNeverIdleOut() {
         let late = start.addingTimeInterval(1000)
         XCTAssertFalse(policy.shouldDisarm(phase: .capturing, lastActivity: start, now: late))
         XCTAssertFalse(policy.shouldDisarm(phase: .transcribing, lastActivity: start, now: late))

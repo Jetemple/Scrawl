@@ -1,7 +1,10 @@
+import DictationBridge
 import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showsSetup = false
+    @State private var checkedSetup = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +28,17 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showsSetup) {
+            SetupView(isFirstRun: true)
+        }
+        .onAppear {
+            guard !checkedSetup else { return }
+            checkedSetup = true
+            showsSetup = SetupChecklist.shouldPresent(
+                dismissedBefore: UserDefaults.standard.bool(forKey: SetupView.dismissedKey),
+                hasDictated: model.lifetimeWords > 0
+            )
         }
     }
 }

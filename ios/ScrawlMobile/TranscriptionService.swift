@@ -197,7 +197,6 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
                 "words": text.split(separator: " ").count,
                 "style": style.rawValue,
                 "app": audio.hostBundleID ?? "none",
-                "raw": raw,
             ])
             return text
         } catch TranscriptionServiceError.noSpeech {

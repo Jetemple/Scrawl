@@ -49,6 +49,7 @@ enum PhaseStyle {
         case .idle: "Mic off"
         case .loading: "Loading model"
         case .armed: "Mic on"
+        case .paused: "Mic paused"
         case .capturing: "Listening"
         case .transcribing: "Transcribing"
         }
@@ -104,7 +105,7 @@ private struct PhaseClock: View {
                 .multilineTextAlignment(.trailing)
                 .foregroundStyle(.red)
             }
-        case .idle, .loading, .transcribing:
+        case .idle, .loading, .transcribing, .paused:
             EmptyView()
         }
     }
@@ -190,8 +191,9 @@ private enum StatusLine {
     static func hint(for phase: DictationPhase, isStale: Bool) -> String {
         if isStale { return "Open Scrawl to turn the mic back on." }
         switch phase {
-        case .loading: return "Recording starts when the model is ready."
+        case .loading: return "You can dictate now. Words appear once the model loads."
         case .armed: return "Tap the mic on the Scrawl keyboard to dictate."
+        case .paused: return "A call or another app has the mic. It comes back after."
         case .capturing: return "Tap the mic again to stop."
         case .transcribing: return "Your words are on the way."
         case .idle: return "The mic is off."

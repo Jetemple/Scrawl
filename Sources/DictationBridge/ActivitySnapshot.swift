@@ -9,7 +9,7 @@ public struct ActivitySnapshot: Codable, Hashable, Sendable {
     public static let transcribingStaleAfter: TimeInterval = 600
 
     public var phase: DictationPhase
-    /// When an armed mic turns itself off. Nil in every other phase.
+    /// When an armed or paused mic turns itself off. Nil in every other phase.
     public var idleDeadline: Date?
     /// When the current recording began. Nil unless capturing.
     public var captureStartedAt: Date?
@@ -31,7 +31,7 @@ public struct ActivitySnapshot: Codable, Hashable, Sendable {
     public init(state: BridgeState, idleDeadline: Date?, lastText: String?) {
         self.init(
             phase: state.phase,
-            idleDeadline: state.phase == .armed ? idleDeadline : nil,
+            idleDeadline: state.phase == .armed || state.phase == .paused ? idleDeadline : nil,
             captureStartedAt: state.phase == .capturing ? state.captureStartedAt : nil,
             lastText: lastText.flatMap(Self.snippet)
         )
@@ -43,7 +43,7 @@ public struct ActivitySnapshot: Codable, Hashable, Sendable {
         case .idle: nil
         case .loading: phaseStartedAt.addingTimeInterval(Self.loadingStaleAfter)
         case .transcribing: phaseStartedAt.addingTimeInterval(Self.transcribingStaleAfter)
-        case .armed: idleDeadline?.addingTimeInterval(10)
+        case .armed, .paused: idleDeadline?.addingTimeInterval(10)
         case .capturing: captureStartedAt?.addingTimeInterval(policy.maxCaptureDuration + 30)
         }
     }

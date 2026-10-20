@@ -12,6 +12,17 @@ final class ActivitySnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot, ActivitySnapshot(phase: .armed, idleDeadline: now.addingTimeInterval(180)))
     }
 
+    /// A paused mic keeps its deadline so the activity goes stale if iOS never wakes Scrawl.
+    func testPausedKeepsTheDeadlineAndGoesStaleRightAfterIt() {
+        let state = BridgeState(phase: .paused, heartbeat: now, captureStartedAt: now)
+        let deadline = now.addingTimeInterval(180)
+
+        let snapshot = ActivitySnapshot(state: state, idleDeadline: deadline, lastText: nil)
+
+        XCTAssertEqual(snapshot, ActivitySnapshot(phase: .paused, idleDeadline: deadline))
+        XCTAssertEqual(snapshot.staleDate(phaseStartedAt: now), deadline.addingTimeInterval(10))
+    }
+
     func testCapturingKeepsTheStartOnly() {
         let state = BridgeState(phase: .capturing, heartbeat: now, captureStartedAt: now)
 

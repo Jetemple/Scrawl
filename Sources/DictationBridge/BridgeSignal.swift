@@ -24,6 +24,7 @@ public protocol BridgeSignaling: AnyObject {
 
 public enum BridgeConstants {
     public static let appGroupID = "group.com.jetemple.scrawl"
+    public static let keyboardBundleID = "com.jetemple.scrawl.mobile.keyboard"
     public static let signalNamespace = "com.jetemple.scrawl.bridge"
     public static let urlScheme = "scrawl"
     public static let armHost = "arm"

@@ -25,6 +25,10 @@ public protocol CaptureEngine: AnyObject {
     /// Discards any capture in progress, deleting its file. A no-op when not capturing.
     func cancelCapture()
     func disarm()
+    /// Stops listening but stays ready to `resume()`. Called when iOS interrupts the mic.
+    func pause()
+    /// Turns a paused mic back on. Throws when iOS won't allow it.
+    func resume() throws
 }
 
 public protocol DictationTranscriber: AnyObject {
@@ -66,6 +70,11 @@ public final class DictationHost {
     public var policy: ArmedSessionPolicy
     private let now: () -> Date
     private var lastActivity: Date
+    private var isModelLoading = false
+    /// Stops waiting for the model before they transcribe. Resumed with whether it is ready.
+    private var modelWaiters: [CheckedContinuation<Bool, Never>] = []
+    /// Why the mic is paused. Nil when it is not.
+    private var pauseMessage: String?
 
     public init(
         engine: CaptureEngine,
@@ -107,17 +116,71 @@ public final class DictationHost {
         }
     }
 
+    /// The mic is on and the speech model is ready. A dictation started while the model loaded
+    /// keeps its phase; one waiting on the model starts transcribing. A paused mic stays paused.
     public func engineDidArm() {
+        isModelLoading = false
+        resumeModelWaiters(ready: true)
+        guard !isPaused else { return }
         lastActivity = now()
+        guard state.phase != .capturing, state.phase != .transcribing else { return }
         publish(phase: .armed)
     }
 
-    /// The mic is on but the speech model is still loading (~20 s cold). `startCapture` ignores
-    /// requests until `engineDidArm()` publishes `.armed`; a tap that lands during this window is
-    /// the keyboard's job to queue (see `KeyboardClient.tapMic()`).
+    /// The mic is on but the speech model is still loading (~20 s cold). Recording does not need
+    /// the model, so `startCapture` works here too; a stop holds the clip until `engineDidArm()`.
     public func engineIsLoading() {
         lastActivity = now()
+        isModelLoading = true
+        pauseMessage = nil
         publish(phase: .loading)
+    }
+
+    /// True from `engineWasInterrupted` until the mic comes back or is turned off.
+    public var isPaused: Bool {
+        pauseMessage != nil
+    }
+
+    /// A call, Siri, or another app took the mic. It can come back, so the host waits in
+    /// `.paused` instead of turning off. A capture in progress keeps its audio, as in `disarm`;
+    /// a transcription already running finishes and delivers its text.
+    public func engineWasInterrupted(message: String) {
+        guard state.phase != .idle, !isPaused else { return }
+        let interruptedRequestID = state.phase == .capturing ? state.requestID : nil
+        if state.phase == .capturing {
+            keepCaptureInProgress()
+            activeClipID = nil
+        }
+        engine.pause()
+        pauseMessage = message
+        if let interruptedRequestID {
+            deposit(requestID: interruptedRequestID, text: nil, error: message + " Your words are saved in Scrawl.")
+        }
+        if state.phase != .transcribing {
+            publish(phase: .paused, message: message)
+        }
+        if interruptedRequestID != nil {
+            signals.post(.resultReady)
+        }
+    }
+
+    /// Turns a paused mic back on, unless it would have idled out by now or iOS refuses. The
+    /// pause does not postpone the idle timeout.
+    public func interruptionEnded() {
+        guard isPaused else { return }
+        guard now().timeIntervalSince(lastActivity) < policy.idleTimeout else {
+            disarm(message: "Mic turned off after \(policy.idleTimeoutText) idle.")
+            return
+        }
+        do {
+            try engine.resume()
+        } catch {
+            disarm(message: "The mic couldn't turn back on. Open Scrawl to turn it on.")
+            return
+        }
+        pauseMessage = nil
+        guard state.phase == .paused else { return }
+        publish(phase: restingPhase)
     }
 
     public func noteActivity() {
@@ -125,7 +188,8 @@ public final class DictationHost {
     }
 
     public func startCapture() {
-        guard state.phase == .armed, engine.isArmed, let request = store.readRequest() else { return }
+        guard state.phase == .armed || state.phase == .loading, engine.isArmed,
+              let request = store.readRequest() else { return }
         lastActivity = now()
         let clip = PendingClip(
             id: UUID(), requestID: request.id, createdAt: now(), duration: nil, attempts: 0, lastError: nil,
@@ -162,6 +226,8 @@ public final class DictationHost {
             audio.hostBundleID = clip.hostBundleID
         }
         publish(phase: .transcribing, requestID: requestID)
+        // A disarm while waiting keeps the clip and has already answered the request.
+        guard await modelIsReady() else { return }
         let outcome = await transcribeClip(clipID, audio: audio, requestID: requestID)
         activeClipID = nil
         switch outcome {
@@ -182,7 +248,7 @@ public final class DictationHost {
         }
         activeClipID = nil
         lastActivity = now()
-        publish(phase: engine.isArmed ? .armed : .idle)
+        publish(phase: restingPhase)
     }
 
     /// Called once a second by the app.
@@ -198,18 +264,18 @@ public final class DictationHost {
         }
     }
 
-    /// Turns the mic off. A capture in progress keeps its audio (so it can be retried) instead of
-    /// discarding it the way `cancelCapture()` does; the deposited message says so.
+    /// Turns the mic off. A capture in progress, or a finished one still waiting for the model,
+    /// keeps its audio (so it can be retried) instead of discarding it the way `cancelCapture()`
+    /// does; the deposited message says so.
     public func disarm(message: String? = nil) {
-        let interruptedRequestID = state.phase == .capturing ? state.requestID : nil
-        if state.phase == .capturing, let audio = engine.endCapture(), let clipID = activeClipID {
-            if var clip = clips.clip(clipID) {
-                clip.duration = audio.duration
-                try? clips.save(clip)
-            }
-        }
+        let isInterrupted = state.phase == .capturing || !modelWaiters.isEmpty
+        let interruptedRequestID = isInterrupted ? state.requestID : nil
+        keepCaptureInProgress()
         engine.disarm()
         activeClipID = nil
+        isModelLoading = false
+        pauseMessage = nil
+        resumeModelWaiters(ready: false)
         if let interruptedRequestID {
             deposit(
                 requestID: interruptedRequestID,
@@ -229,9 +295,10 @@ public final class DictationHost {
         clips.all(now: now()).filter { $0.id != activeClipID }
     }
 
-    /// When an armed mic will turn itself off if nothing else happens. Nil unless armed.
+    /// When an armed or paused mic will turn itself off if nothing else happens. Nil otherwise.
     public var idleDeadline: Date? {
-        state.phase == .armed ? lastActivity.addingTimeInterval(policy.idleTimeout) : nil
+        guard state.phase == .armed || state.phase == .paused else { return nil }
+        return lastActivity.addingTimeInterval(policy.idleTimeout)
     }
 
     /// Retries transcription for one unfinished clip. No-op if the clip's audio is missing or it
@@ -293,8 +360,38 @@ public final class DictationHost {
     private func finish(requestID: UUID, text: String?, error: String?) {
         deposit(requestID: requestID, text: text, error: error)
         lastActivity = now()
-        publish(phase: engine.isArmed ? .armed : .idle, message: error)
+        publish(phase: restingPhase, message: error ?? pauseMessage)
         signals.post(.resultReady)
+    }
+
+    /// Where the mic sits between dictations.
+    private var restingPhase: DictationPhase {
+        guard !isPaused else { return .paused }
+        guard engine.isArmed else { return .idle }
+        return isModelLoading ? .loading : .armed
+    }
+
+    /// Ends a capture that is being cut short and records its length on the clip, so the audio
+    /// can be transcribed later.
+    private func keepCaptureInProgress() {
+        guard state.phase == .capturing, let audio = engine.endCapture(), let clipID = activeClipID,
+              var clip = clips.clip(clipID) else { return }
+        clip.duration = audio.duration
+        try? clips.save(clip)
+    }
+
+    /// True once the model can transcribe; false if the mic was turned off while waiting.
+    private func modelIsReady() async -> Bool {
+        guard isModelLoading else { return true }
+        return await withCheckedContinuation { modelWaiters.append($0) }
+    }
+
+    private func resumeModelWaiters(ready: Bool) {
+        let waiters = modelWaiters
+        modelWaiters = []
+        for waiter in waiters {
+            waiter.resume(returning: ready)
+        }
     }
 
     private func deposit(requestID: UUID, text: String?, error: String?) {
