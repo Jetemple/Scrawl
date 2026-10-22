@@ -16,6 +16,25 @@ final class TranscriptHistoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(record.transcriptionLatencyMS, 500)
     }
 
+    func testLifetimeWordsSeedFromHistoryAndCountEvenWithHistoryOff() throws {
+        let suite = "scrawl.tests.lifetime.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settingsStore = makeSettingsStore()
+        let historyStore = InMemoryTranscriptHistoryStore(records: [
+            TranscriptRecord(id: UUID(), createdAt: .now, text: "one two three"),
+        ])
+        let coordinator = TranscriptHistoryCoordinator(settingsStore: settingsStore, historyStore: historyStore, defaults: defaults)
+
+        XCTAssertEqual(coordinator.lifetimeWords, 3)
+        try coordinator.add(text: "four five", appBundleID: "com.apple.mail")
+        XCTAssertEqual(historyStore.records().first?.appBundleID, "com.apple.mail")
+        try coordinator.setEnabled(false)
+        try coordinator.add(text: "six")
+
+        XCTAssertEqual(coordinator.lifetimeWords, 6)
+    }
+
     func testAddDoesNothingWhenHistoryIsDisabled() throws {
         let settingsStore = makeSettingsStore()
         try settingsStore.save(AppSettings(isTranscriptHistoryEnabled: false))

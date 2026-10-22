@@ -8,6 +8,9 @@ final class PreferencesModelStateTests: XCTestCase {
         XCTAssertEqual(PreferencesModelState.displayName(forModelID: "ggml-small.en"), "Small (English)")
         XCTAssertEqual(PreferencesModelState.displayName(forModelID: "ggml-medium"), "Medium")
         XCTAssertEqual(PreferencesModelState.displayName(forModelID: "ggml-large-v3-turbo"), "Large v3 Turbo")
+        XCTAssertEqual(PreferencesModelState.displayName(forModelID: "ggml-base.en"), "Base (English)")
+        XCTAssertEqual(PreferencesModelState.displayName(forModelID: "ggml-large-v3-turbo-q5_0"), "Large v3 Turbo (Compact)")
+        XCTAssertEqual(PreferencesModelState.description(forModelID: "ggml-large-v3-turbo-q5_0"), "Near-best accuracy, a third the size")
         XCTAssertEqual(PreferencesModelState.displayName(forModelID: "ggml-custom-model"), "custom-model")
     }
 

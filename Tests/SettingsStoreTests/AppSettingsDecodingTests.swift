@@ -1,4 +1,5 @@
 import SettingsStore
+import WritingStyle
 import XCTest
 
 final class AppSettingsDecodingTests: XCTestCase {
@@ -23,6 +24,30 @@ final class AppSettingsDecodingTests: XCTestCase {
 
     func testTranscriptHistoryIsEnabledByDefault() {
         XCTAssertTrue(AppSettings().isTranscriptHistoryEnabled)
+    }
+
+    func testWritingStyleDefaultsToFormal() {
+        XCTAssertEqual(AppSettings().writingStyle, .formal)
+    }
+
+    func testWritingStyleRoundTrips() throws {
+        let data = try JSONEncoder().encode(AppSettings(writingStyle: .veryCasual))
+
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: data).writingStyle, .veryCasual)
+    }
+
+    func testFormattedAppliesTheDefaultStyle() {
+        var settings = AppSettings()
+        settings.writingStyle = .casual
+        XCTAssertEqual(settings.formatted("See you soon."), "See you soon")
+    }
+
+    func testLegacySettingsDefaultWritingStyleToFormal() throws {
+        let data = try XCTUnwrap("""
+        {"defaultModelID":"tiny.en","selectedModelID":"tiny.en","language":"en"}
+        """.data(using: .utf8))
+
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: data).writingStyle, .formal)
     }
 
     func testNoStoredSettingsDefaultTranscriptHistoryEnabled() throws {
@@ -122,5 +147,28 @@ final class AppSettingsDecodingTests: XCTestCase {
         XCTAssertEqual(decoded.hotkey.keyCode, 61)
         XCTAssertTrue(decoded.hotkey.isModifierKey)
         XCTAssertEqual(decoded.hotkey.displayName, "Right Option")
+    }
+
+    func testLegacySettingsSeedChatAppsCasual() throws {
+        let data = try XCTUnwrap(#"{"defaultModelID":"tiny.en"}"#.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        XCTAssertEqual(decoded.writingStyle(for: "com.apple.MobileSMS"), .casual)
+        XCTAssertEqual(decoded.writingStyle(for: "com.apple.mail"), .formal)
+        XCTAssertEqual(decoded.writingStyle(for: nil), .formal)
+    }
+
+    func testSeedsMatchingTheDefaultAreSkipped() throws {
+        let data = try XCTUnwrap(#"{"writingStyle":"casual"}"#.data(using: .utf8))
+        XCTAssertTrue(try JSONDecoder().decode(AppSettings.self, from: data).appWritingStyles.isEmpty)
+    }
+
+    func testRemovedSeedStaysRemovedAfterRoundTrip() throws {
+        var settings = AppSettings()
+        settings.appWritingStyles["com.apple.MobileSMS"] = nil
+        settings.appWritingStyles["com.example.notes"] = .veryCasual
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertNil(decoded.appWritingStyles["com.apple.MobileSMS"])
+        XCTAssertEqual(decoded.formatted("Hello there.", appBundleID: "com.example.notes"), "hello there")
+        XCTAssertEqual(decoded.formatted("Hello there.", appBundleID: "com.example.other"), "Hello there.")
     }
 }
