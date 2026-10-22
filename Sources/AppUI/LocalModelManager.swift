@@ -651,6 +651,13 @@ extension LocalModelManager {
             sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
         ),
         DownloadableModel(
+            id: "ggml-base.en",
+            fileName: "ggml-base.en.bin",
+            displayName: PreferencesModelState.displayName(forModelID: "ggml-base.en"),
+            url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin")!,
+            sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"
+        ),
+        DownloadableModel(
             id: "ggml-small.en",
             fileName: "ggml-small.en.bin",
             displayName: PreferencesModelState.displayName(forModelID: "ggml-small.en"),
@@ -670,6 +677,13 @@ extension LocalModelManager {
             displayName: PreferencesModelState.displayName(forModelID: "ggml-large-v3-turbo"),
             url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin")!,
             sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+        ),
+        DownloadableModel(
+            id: "ggml-large-v3-turbo-q5_0",
+            fileName: "ggml-large-v3-turbo-q5_0.bin",
+            displayName: PreferencesModelState.displayName(forModelID: "ggml-large-v3-turbo-q5_0"),
+            url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")!,
+            sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
         ),
     ]
 }

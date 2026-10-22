@@ -113,7 +113,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var historyActionPresentationPolicy = HistoryActionPresentationPolicy()
     private var pendingHistoryFailures: [(title: String, description: String)] = []
     private let historyActionQueue = DispatchQueue(label: "Scrawl.HistoryActions", qos: .utility)
-    private let dictionaryActionQueue = DispatchQueue(label: "Scrawl.DictionaryActions", qos: .utility)
+    let dictionaryActionQueue = DispatchQueue(label: "Scrawl.DictionaryActions", qos: .utility)
     private var cachedAccessibilityAuthorized = false
     private var hasPromptedAccessibilityForHotkeyAttempt = false
 
@@ -267,7 +267,13 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     self?.requestAccessibilityPermission(nil)
                 },
                 setModelOffloadPolicy: { [weak self] policy in
-                    self?.setModelOffloadPolicy(policy)
+                    self?.mutateSettings { $0.modelOffloadPolicy = policy }
+                },
+                setWritingStyle: { [weak self] style in
+                    self?.mutateSettings { $0.writingStyle = style }
+                },
+                setAppWritingStyle: { [weak self] bundleID, style in
+                    self?.mutateSettings { $0.appWritingStyles[bundleID] = style }
                 },
                 setMaxRecordingDuration: { [weak self] duration in
                     self?.mutateSettings { $0.maxRecordingDuration = duration }
@@ -323,7 +329,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         self?.performPreferencesWindowRefresh()
     }
 
-    private func refreshPreferencesWindow() {
+    func refreshPreferencesWindow() {
         preferencesRefresh.request()
     }
 
@@ -359,7 +365,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     DictionaryEntry(wrong: $0.value, correct: $0.value)
                 },
                 dictionaryLoadErrorDescription: runtime.dictionaryStore.loadErrorDescription,
-                launchAtLoginEnabled: loginItem.isEnabled
+                launchAtLoginEnabled: loginItem.isEnabled,
+                lifetimeWords: transcriptHistoryCoordinator.lifetimeWords
             )
         )
     }
@@ -435,10 +442,6 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
     }
 
-    private func setModelOffloadPolicy(_ policy: ModelOffloadPolicy) {
-        mutateSettings { $0.modelOffloadPolicy = policy }
-    }
-
     /// Toggles the macOS login item, then re-renders the checkbox from the live OS
     /// state so it can never drift. On failure or when macOS requires approval,
     /// guides the user to System Settings → General → Login Items.
@@ -511,46 +514,6 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     successStatus: "Deleted transcript",
                     failureTitle: "Could not delete transcript"
                 )
-            }
-        }
-    }
-
-    private func saveDictionaryEntry(
-        originalWrong: String?,
-        wrong _: String,
-        correct: String,
-        completion: @escaping (Result<Void, Error>) -> Void
-    ) {
-        let store = runtime.dictionaryStore
-        dictionaryActionQueue.async { [weak self] in
-            let result = Result {
-                if let originalWrong {
-                    try store.replaceTerm(original: originalWrong, with: correct)
-                } else {
-                    try store.addTerm(correct)
-                }
-            }
-            DispatchQueue.main.async {
-                if case .success = result {
-                    self?.refreshPreferencesWindow()
-                }
-                completion(result)
-            }
-        }
-    }
-
-    private func deleteDictionaryEntries(
-        wrongValues: Set<String>,
-        completion: @escaping (Result<Void, Error>) -> Void
-    ) {
-        let store = runtime.dictionaryStore
-        dictionaryActionQueue.async { [weak self] in
-            let result = Result { try store.deleteTerms(wrongValues) }
-            DispatchQueue.main.async {
-                if case .success = result {
-                    self?.refreshPreferencesWindow()
-                }
-                completion(result)
             }
         }
     }
@@ -1626,6 +1589,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         let insertionTargetApp = insertionTargetApp
         let operationGeneration = activeOperationGeneration.current
         let promptContext = PreferencesContentState.vocabularyPrompt(terms: runtime.dictionaryStore.terms())
+        let targetBundleID = insertionTargetApp?.bundleIdentifier
 
         Task { [weak self] in
             defer { try? FileManager.default.removeItem(at: audioURL) }
@@ -1646,11 +1610,14 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     }
                 )
                 let result = try await runtime.whisperProvider.transcribe(request)
-                _ = await self?.pasteToTargetApp(result.text, target: insertionTargetApp)
+                let corrected = runtime.dictionaryStore.apply(to: result.text)
+                let text = settings.formatted(corrected, appBundleID: targetBundleID)
+                _ = await self?.pasteToTargetApp(text, target: insertionTargetApp)
                 await self?.handleTranscriptionSuccess(
                     latencyMS: result.latencyMS,
                     recordingDurationMS: recordingDurationMS,
-                    transcript: result.text,
+                    transcript: text,
+                    appBundleID: targetBundleID,
                     operationGeneration: operationGeneration
                 )
             } catch {
@@ -2213,6 +2180,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         latencyMS: Int,
         recordingDurationMS: Int?,
         transcript: String,
+        appBundleID: String?,
         operationGeneration: UInt64
     ) async {
         let originatingStatusGeneration: UInt64?
@@ -2236,7 +2204,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                 try coordinator.add(
                     text: transcript,
                     recordingDurationMS: recordingDurationMS,
-                    transcriptionLatencyMS: latencyMS
+                    transcriptionLatencyMS: latencyMS,
+                    appBundleID: appBundleID
                 )
             }.value
             refreshHistoryMenu()
@@ -2312,13 +2281,7 @@ extension StatusBarAppDelegate {
     }
 
     private func startModelPreparationIfNeeded(modelID: String) {
-        guard modelCatalog.preparesOnSelection(modelID: modelID) else {
-            return
-        }
-        guard !parakeetPreparationState.isPreparing, !parakeetPreparationState.isReady else {
-            return
-        }
-        guard let model = modelCatalog.model(id: modelID) else {
+        guard modelCatalog.preparesOnSelection(modelID: modelID), !parakeetPreparationState.isPreparing, !parakeetPreparationState.isReady, let model = modelCatalog.model(id: modelID) else {
             return
         }
 
