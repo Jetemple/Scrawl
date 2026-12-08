@@ -133,6 +133,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
 #if arch(arm64)
     private actor ParakeetModelSession {
         private var asrManager: AsrManager?
+        private var loadTask: Task<AsrManager, Error>?
         private var idleOffloadSeconds: TimeInterval?
         private var idleTask: Task<Void, Never>?
         private var activityGeneration: UInt64 = 0
@@ -171,6 +172,8 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
         func shutdown() {
             idleTask?.cancel()
             idleTask = nil
+            loadTask?.cancel()
+            loadTask = nil
             asrManager = nil
             activityGeneration &+= 1
         }
@@ -242,7 +245,11 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             if let asrManager {
                 return asrManager
             }
+            if let existingTask = loadTask {
+                return try await existingTask.value
+            }
 
+            let generation = activityGeneration
             let fluidProgressHandler: DownloadUtils.ProgressHandler? = if let progressHandler {
                 { @Sendable progress in
                     progressHandler(ParakeetDownloadProgressMapper.map(progress))
@@ -251,27 +258,47 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 nil
             }
 
-            let models = try await AsrModels.downloadAndLoad(
-                version: .v3,
-                progressHandler: fluidProgressHandler
-            )
-            let manager = AsrManager(config: .default)
-            try await manager.loadModels(models)
-            asrManager = manager
-            return manager
+            let task = Task<AsrManager, Error> {
+                let models = try await AsrModels.downloadAndLoad(
+                    version: .v3,
+                    progressHandler: fluidProgressHandler
+                )
+                try Task.checkCancellation()
+                let manager = AsrManager(config: .default)
+                try await manager.loadModels(models)
+                return manager
+            }
+            loadTask = task
+
+            do {
+                let manager = try await task.value
+                guard activityGeneration == generation, !Task.isCancelled else {
+                    throw CancellationError()
+                }
+                loadTask = nil
+                asrManager = manager
+                return manager
+            } catch {
+                if activityGeneration == generation {
+                    loadTask = nil
+                }
+                throw error
+            }
         }
 
         private func scheduleOffload() {
+            activityGeneration &+= 1
+            let generation = activityGeneration
             idleTask?.cancel()
+            idleTask = nil
             guard let seconds = idleOffloadSeconds, seconds > 0, asrManager != nil else {
                 return
             }
 
-            activityGeneration &+= 1
-            let generation = activityGeneration
             idleTask = Task { [weak self] in
                 let nanoseconds = UInt64(seconds * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: nanoseconds)
+                guard !Task.isCancelled else { return }
                 await self?.offloadIfIdle(generation: generation)
             }
         }

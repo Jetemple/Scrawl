@@ -7,27 +7,51 @@ final class TranscriptHistoryCoordinator: @unchecked Sendable {
     let settingsStore: SettingsStore
     let historyStore: any TranscriptHistoryStoring
     private let lock = NSLock()
+    private let defaults: UserDefaults
+    private static let lifetimeWordsKey = "scrawl.lifetimeWords"
 
-    init(settingsStore: SettingsStore, historyStore: any TranscriptHistoryStoring) {
+    init(settingsStore: SettingsStore, historyStore: any TranscriptHistoryStoring, defaults: UserDefaults = .standard) {
         self.settingsStore = settingsStore
         self.historyStore = historyStore
+        self.defaults = defaults
+    }
+
+    /// Every word dictated, history on or off. Seeded once from retained history and kept
+    /// separately, so clearing or capping history never lowers it.
+    var lifetimeWords: Int {
+        lock.withLock { lifetimeWordsUnlocked().total }
+    }
+
+    private func lifetimeWordsUnlocked() -> LifetimeWords {
+        if defaults.object(forKey: Self.lifetimeWordsKey) != nil {
+            return LifetimeWords(total: defaults.integer(forKey: Self.lifetimeWordsKey))
+        }
+        let seeded = LifetimeWords(seedingFrom: historyStore.records())
+        defaults.set(seeded.total, forKey: Self.lifetimeWordsKey)
+        return seeded
     }
 
     func add(
         text: String,
         createdAt: Date = .now,
         recordingDurationMS: Int? = nil,
-        transcriptionLatencyMS: Int? = nil
+        transcriptionLatencyMS: Int? = nil,
+        appBundleID: String? = nil
     ) throws {
         try lock.withLock {
-            guard settingsStore.load().isTranscriptHistoryEnabled else { return }
-            try historyStore.add(TranscriptRecord(
+            let record = TranscriptRecord(
                 id: UUID(),
                 createdAt: createdAt,
                 text: text,
                 recordingDurationMS: recordingDurationMS,
-                transcriptionLatencyMS: transcriptionLatencyMS
-            ))
+                transcriptionLatencyMS: transcriptionLatencyMS,
+                appBundleID: appBundleID
+            )
+            var lifetime = lifetimeWordsUnlocked()
+            lifetime.add(record)
+            defaults.set(lifetime.total, forKey: Self.lifetimeWordsKey)
+            guard settingsStore.load().isTranscriptHistoryEnabled else { return }
+            try historyStore.add(record)
         }
     }
 

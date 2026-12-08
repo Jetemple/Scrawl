@@ -26,7 +26,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             self?.runtime.settingsStore.load().language ?? "en"
         },
         preparationProgressProvider: { [weak self] in
-            guard let self, let text = parakeetPreparationState.modelRowProgressText else {
+            guard let self, let text = snapshotParakeetRowProgressText() else {
                 return nil
             }
             return ManagedModelPreparationProgress(displayText: text)
@@ -101,7 +101,17 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var currentDownloadProgressText: String?
     private var modelDownloadGeneration: UUID?
     private var modelDownloadTask: Task<Void, Never>?
-    private var parakeetPreparationState = ParakeetPreparationState()
+    private let parakeetProgressTextLock = NSLock()
+    private var cachedParakeetRowProgressText: String?
+    private var parakeetPreparationState = ParakeetPreparationState() {
+        didSet {
+            let text = parakeetPreparationState.modelRowProgressText
+            parakeetProgressTextLock.withLock {
+                cachedParakeetRowProgressText = text
+            }
+        }
+    }
+
     private var parakeetPreparationGeneration: UUID?
     private var parakeetPreparationTask: Task<Void, Never>?
     /// In-memory only: the model the user asked to switch to that is still preparing. The
@@ -109,11 +119,11 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var pendingModelID: String?
     private var preparationRefreshGate = PreparationRefreshGate()
     private var latestStatusText = ""
-    private var activeOperationGeneration = ActiveOperationGeneration()
+    var activeOperationGeneration = ActiveOperationGeneration()
     private var historyActionPresentationPolicy = HistoryActionPresentationPolicy()
     private var pendingHistoryFailures: [(title: String, description: String)] = []
     private let historyActionQueue = DispatchQueue(label: "Scrawl.HistoryActions", qos: .utility)
-    private let dictionaryActionQueue = DispatchQueue(label: "Scrawl.DictionaryActions", qos: .utility)
+    let dictionaryActionQueue = DispatchQueue(label: "Scrawl.DictionaryActions", qos: .utility)
     private var cachedAccessibilityAuthorized = false
     private var hasPromptedAccessibilityForHotkeyAttempt = false
 
@@ -125,8 +135,9 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     func applicationDidFinishLaunching(_: Notification) {
         let tempDir = FileManager.default.temporaryDirectory
+        let launchCutoff = Date()
         DispatchQueue.global(qos: .utility).async {
-            TempFileSweeper.sweep(directory: tempDir)
+            TempFileSweeper.sweep(directory: tempDir, olderThan: launchCutoff)
         }
 
         // The menu bar never shows for an accessory app, but key equivalents
@@ -267,7 +278,13 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     self?.requestAccessibilityPermission(nil)
                 },
                 setModelOffloadPolicy: { [weak self] policy in
-                    self?.setModelOffloadPolicy(policy)
+                    self?.mutateSettings { $0.modelOffloadPolicy = policy }
+                },
+                setWritingStyle: { [weak self] style in
+                    self?.mutateSettings { $0.writingStyle = style }
+                },
+                setAppWritingStyle: { [weak self] bundleID, style in
+                    self?.mutateSettings { $0.appWritingStyles[bundleID] = style }
                 },
                 setMaxRecordingDuration: { [weak self] duration in
                     self?.mutateSettings { $0.maxRecordingDuration = duration }
@@ -323,7 +340,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         self?.performPreferencesWindowRefresh()
     }
 
-    private func refreshPreferencesWindow() {
+    func refreshPreferencesWindow() {
         preferencesRefresh.request()
     }
 
@@ -359,7 +376,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     DictionaryEntry(wrong: $0.value, correct: $0.value)
                 },
                 dictionaryLoadErrorDescription: runtime.dictionaryStore.loadErrorDescription,
-                launchAtLoginEnabled: loginItem.isEnabled
+                launchAtLoginEnabled: loginItem.isEnabled,
+                lifetimeWords: transcriptHistoryCoordinator.lifetimeWords
             )
         )
     }
@@ -435,10 +453,6 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
     }
 
-    private func setModelOffloadPolicy(_ policy: ModelOffloadPolicy) {
-        mutateSettings { $0.modelOffloadPolicy = policy }
-    }
-
     /// Toggles the macOS login item, then re-renders the checkbox from the live OS
     /// state so it can never drift. On failure or when macOS requires approval,
     /// guides the user to System Settings → General → Login Items.
@@ -511,46 +525,6 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     successStatus: "Deleted transcript",
                     failureTitle: "Could not delete transcript"
                 )
-            }
-        }
-    }
-
-    private func saveDictionaryEntry(
-        originalWrong: String?,
-        wrong _: String,
-        correct: String,
-        completion: @escaping (Result<Void, Error>) -> Void
-    ) {
-        let store = runtime.dictionaryStore
-        dictionaryActionQueue.async { [weak self] in
-            let result = Result {
-                if let originalWrong {
-                    try store.replaceTerm(original: originalWrong, with: correct)
-                } else {
-                    try store.addTerm(correct)
-                }
-            }
-            DispatchQueue.main.async {
-                if case .success = result {
-                    self?.refreshPreferencesWindow()
-                }
-                completion(result)
-            }
-        }
-    }
-
-    private func deleteDictionaryEntries(
-        wrongValues: Set<String>,
-        completion: @escaping (Result<Void, Error>) -> Void
-    ) {
-        let store = runtime.dictionaryStore
-        dictionaryActionQueue.async { [weak self] in
-            let result = Result { try store.deleteTerms(wrongValues) }
-            DispatchQueue.main.async {
-                if case .success = result {
-                    self?.refreshPreferencesWindow()
-                }
-                completion(result)
             }
         }
     }
@@ -641,8 +615,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         // which would race with and clobber the hotkeyCapture overlay state.
         // Refusing is the safe choice: it preserves the in-flight recording and
         // gives the user a clear message rather than silently breaking the UI.
-        if recordingOrigin != nil {
-            runtime.overlayController.showTransientMessage("Stop recording before changing the hotkey")
+        if hasActiveOperation || recordingOrigin != nil || isFinishingCapture {
+            runtime.overlayController.showTransientMessage("Wait for the current dictation to finish before changing the hotkey")
             return
         }
 
@@ -1250,7 +1224,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     /// something the user can see (alert or overlay message); `false` means the caller should show a
     /// generic visible fallback so the failure is never silent.
     @discardableResult
-    private func presentTranscriptionGuidanceIfNeeded(for error: Error) -> Bool {
+    func presentTranscriptionGuidanceIfNeeded(for error: Error) -> Bool {
         guard let transcriptionError = error as? TranscriptionError else {
             return false
         }
@@ -1606,11 +1580,18 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         let audioURL: URL
         let recordingDurationMS = recordingStartedAt.map { Int(Date().timeIntervalSince($0) * 1000) }
+        let operationGeneration = activeOperationGeneration.current
         do {
             audioURL = try runtime.audioCaptureService.finishCapture()
         } catch {
             let stopError = error
-            Task { [weak self] in await self?.handleStopCaptureError(stopError, activeOrigin: activeOrigin) }
+            Task { [weak self] in
+                await self?.handleStopCaptureError(
+                    stopError,
+                    activeOrigin: activeOrigin,
+                    operationGeneration: operationGeneration
+                )
+            }
             return
         }
 
@@ -1624,15 +1605,19 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         let settings = runtime.settingsStore.load()
         let runtime = runtime
         let insertionTargetApp = insertionTargetApp
-        let operationGeneration = activeOperationGeneration.current
         let promptContext = PreferencesContentState.vocabularyPrompt(terms: runtime.dictionaryStore.terms())
+        let targetBundleID = insertionTargetApp?.bundleIdentifier
 
         Task { [weak self] in
             defer { try? FileManager.default.removeItem(at: audioURL) }
             do {
                 _ = try await runtime.audioCaptureService.analyzeCaptureFile(at: audioURL)
             } catch {
-                await self?.handleStopCaptureError(error, activeOrigin: activeOrigin)
+                await self?.handleStopCaptureError(
+                    error,
+                    activeOrigin: activeOrigin,
+                    operationGeneration: operationGeneration
+                )
                 return
             }
             do {
@@ -1642,19 +1627,30 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     language: settings.language,
                     promptContext: promptContext,
                     progressHandler: { [weak self] event in
-                        self?.handleTranscriptionProgress(event)
+                        self?.handleTranscriptionProgress(event, operationGeneration: operationGeneration)
                     }
                 )
                 let result = try await runtime.whisperProvider.transcribe(request)
-                _ = await self?.pasteToTargetApp(result.text, target: insertionTargetApp)
+                let corrected = runtime.dictionaryStore.apply(to: result.text)
+                let text = settings.formatted(corrected, appBundleID: targetBundleID)
+                _ = await self?.pasteToTargetApp(
+                    text,
+                    target: insertionTargetApp,
+                    operationGeneration: operationGeneration
+                )
                 await self?.handleTranscriptionSuccess(
                     latencyMS: result.latencyMS,
                     recordingDurationMS: recordingDurationMS,
-                    transcript: result.text,
+                    transcript: text,
+                    appBundleID: targetBundleID,
                     operationGeneration: operationGeneration
                 )
             } catch {
-                await self?.handleTranscriptionFailure(error, reason: reason)
+                await self?.handleTranscriptionFailure(
+                    error,
+                    reason: reason,
+                    operationGeneration: operationGeneration
+                )
             }
         }
     }
@@ -1968,7 +1964,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     @MainActor
     @discardableResult
-    private func applyStatus(_ text: String, autoClear: Bool = true) -> UInt64 {
+    func applyStatus(_ text: String, autoClear: Bool = true) -> UInt64 {
         guard PreparationStatusDeduper.shouldApply(text, latestStatusText: latestStatusText) else {
             return activeOperationGeneration.currentStatusToken
         }
@@ -2036,17 +2032,6 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     @MainActor
     private func setStatusOnMain(_ text: String) {
         applyStatus(text)
-    }
-
-    private func handleTranscriptionProgress(_ event: TranscriptionProgressEvent) {
-        switch event.phase {
-        case .loadingModel:
-            setStatus("Loading model: \(displayModelName(event.modelID))...")
-        case .transcribing:
-            setStatus("Transcribing with \(displayModelName(event.modelID))...")
-        case .retryingOnCPU:
-            setStatus("Retrying on CPU: \(displayModelName(event.modelID))...")
-        }
     }
 
     private func permissionMenuTitle(for name: String, status: PermissionStatus) -> String {
@@ -2124,9 +2109,23 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
 
     @MainActor
-    private func pasteToTargetApp(_ text: String, target: NSRunningApplication?) async -> PasteOutcome {
+    private func pasteToTargetApp(
+        _ text: String,
+        target: NSRunningApplication?,
+        operationGeneration: UInt64? = nil
+    ) async -> PasteOutcome {
+        if let operationGeneration,
+           operationGeneration != activeOperationGeneration.current || isCapturingHotkey
+        {
+            return .failed("Superseded by a newer operation")
+        }
         Self.restoreFocus(to: target)
         try? await Task.sleep(nanoseconds: 180_000_000)
+        if let operationGeneration,
+           operationGeneration != activeOperationGeneration.current || isCapturingHotkey
+        {
+            return .failed("Superseded by a newer operation")
+        }
         do {
             let keepInHistory = runtime.settingsStore.load().keepTranscriptsInClipboardHistory
             try await runtime.textOutputTarget.output(text, markPrivate: !keepInHistory)
@@ -2213,6 +2212,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         latencyMS: Int,
         recordingDurationMS: Int?,
         transcript: String,
+        appBundleID: String?,
         operationGeneration: UInt64
     ) async {
         let originatingStatusGeneration: UInt64?
@@ -2236,7 +2236,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                 try coordinator.add(
                     text: transcript,
                     recordingDurationMS: recordingDurationMS,
-                    transcriptionLatencyMS: latencyMS
+                    transcriptionLatencyMS: latencyMS,
+                    appBundleID: appBundleID
                 )
             }.value
             refreshHistoryMenu()
@@ -2257,15 +2258,9 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
     }
 
-    @MainActor
-    private func handleTranscriptionFailure(_ error: Error, reason: String) {
-        runtime.overlayController.setState(.idle)
-        updateStatusIcon()
-        setStatus("\(reason): \(describe(error))")
-        // Make sure every failure is visible without opening the menu. If no specific guidance was
-        // shown, fall back to a transient overlay message in the pill the user is already watching.
-        if !presentTranscriptionGuidanceIfNeeded(for: error) {
-            runtime.overlayController.showTransientMessage("Transcription failed — \(describe(error))")
+    private func snapshotParakeetRowProgressText() -> String? {
+        parakeetProgressTextLock.withLock {
+            cachedParakeetRowProgressText
         }
     }
 }
@@ -2312,13 +2307,7 @@ extension StatusBarAppDelegate {
     }
 
     private func startModelPreparationIfNeeded(modelID: String) {
-        guard modelCatalog.preparesOnSelection(modelID: modelID) else {
-            return
-        }
-        guard !parakeetPreparationState.isPreparing, !parakeetPreparationState.isReady else {
-            return
-        }
-        guard let model = modelCatalog.model(id: modelID) else {
+        guard modelCatalog.preparesOnSelection(modelID: modelID), !parakeetPreparationState.isPreparing, !parakeetPreparationState.isReady, let model = modelCatalog.model(id: modelID) else {
             return
         }
 

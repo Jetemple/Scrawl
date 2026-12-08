@@ -330,15 +330,13 @@ public final class JSONDictionaryStore: DictionaryStoring, @unchecked Sendable {
                 throw loadError
             }
 
-            if allowLoadErrorRecovery, loadError != nil {
-                if FileManager.default.fileExists(atPath: fileURL.path) {
-                    let defaultBackupURL = URL(fileURLWithPath: fileURL.path + ".bak")
-                    let bakURL = FileManager.default.fileExists(atPath: defaultBackupURL.path)
-                        ? URL(fileURLWithPath: fileURL.path + ".bak-\(UUID().uuidString)")
-                        : defaultBackupURL
-                    try FileManager.default.copyItem(at: fileURL, to: bakURL)
-                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bakURL.path)
-                }
+            if allowLoadErrorRecovery, loadError != nil, FileManager.default.fileExists(atPath: fileURL.path) {
+                let defaultBackupURL = URL(fileURLWithPath: fileURL.path + ".bak")
+                let bakURL = FileManager.default.fileExists(atPath: defaultBackupURL.path)
+                    ? URL(fileURLWithPath: fileURL.path + ".bak-\(UUID().uuidString)")
+                    : defaultBackupURL
+                try FileManager.default.copyItem(at: fileURL, to: bakURL)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bakURL.path)
             }
 
             var newEntries = cachedEntries
@@ -398,44 +396,40 @@ private extension NSLock {
 }
 
 public enum DictionaryReplacer {
+    /// Applies corrections Flow-style: whole words/phrases only, longer phrases first,
+    /// and the saved `correct` casing used exactly as stored. Matching ignores case, but the
+    /// replacement never adapts to the transcript's casing: a saved "Anduril" always yields
+    /// "Anduril", never "anduril". Each entry applies in a single pass, so a replacement
+    /// containing its own search term cannot loop. Identical tokens cannot be disambiguated
+    /// by any text rule (person-Andrew vs company-Andrew are the same string); scope those
+    /// with longer phrases, which win by length ordering.
     public static func apply(entries: [DictionaryEntry], to text: String) -> String {
         guard !entries.isEmpty, !text.isEmpty else { return text }
         var output = text
-        for entry in entries where !entry.wrong.isEmpty {
-            output = replacingCaseInsensitive(entry.wrong, with: entry.correct, in: output)
+        let ordered = entries
+            .filter { !$0.wrong.isEmpty }
+            .sorted {
+                if $0.wrong.count != $1.wrong.count {
+                    return $0.wrong.count > $1.wrong.count
+                }
+                if $0.wrong != $1.wrong {
+                    return $0.wrong < $1.wrong
+                }
+                return $0.correct < $1.correct
+            }
+        for entry in ordered {
+            // Negative word-character lookarounds instead of `\b`: boundaries must work for
+            // terms that start or end with non-word characters (`c++`, emoji), where `\b`
+            // has no edge to anchor to.
+            let pattern = "(?<!\\w)" + NSRegularExpression.escapedPattern(for: entry.wrong) + "(?!\\w)"
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+            let range = NSRange(output.startIndex..., in: output)
+            output = regex.stringByReplacingMatches(
+                in: output,
+                range: range,
+                withTemplate: NSRegularExpression.escapedTemplate(for: entry.correct)
+            )
         }
         return output
-    }
-
-    private static func replacingCaseInsensitive(_ source: String, with replacement: String, in text: String) -> String {
-        var working = text
-        var searchStart = working.startIndex
-        while searchStart < working.endIndex,
-              let range = working.range(of: source, options: [.caseInsensitive], range: searchStart..<working.endIndex)
-        {
-            let original = String(working[range])
-            let replacementWithCase = applyCaseStyle(from: original, to: replacement)
-            working.replaceSubrange(range, with: replacementWithCase)
-            searchStart = working.index(range.lowerBound, offsetBy: replacementWithCase.count, limitedBy: working.endIndex) ?? working.endIndex
-        }
-        return working
-    }
-
-    private static func applyCaseStyle(from original: String, to replacement: String) -> String {
-        let cased = original.unicodeScalars.filter(\.properties.isCased)
-        if cased.allSatisfy(\.properties.isUppercase) {
-            return replacement.uppercased()
-        }
-        if cased.allSatisfy(\.properties.isLowercase) {
-            return replacement.lowercased()
-        }
-        // Rare mixed-case path: keep the exact legacy grapheme comparison (it allocates,
-        // but only for mixed-case matches) rather than risk divergence on uncased-first text.
-        if original.prefix(1) == original.prefix(1).uppercased(),
-           original.dropFirst() == original.dropFirst().lowercased()
-        {
-            return replacement.prefix(1).uppercased() + replacement.dropFirst().lowercased()
-        }
-        return replacement
     }
 }

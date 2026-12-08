@@ -153,6 +153,7 @@ final class LocalModelManager: @unchecked Sendable {
     private var operationState = ModelDownloadOperationState()
     private var activeDownloadTask: URLSessionDownloadTask?
     private var activeDownloadSession: URLSession?
+    private var activeDownloadSourceURL: URL?
     private var activeDownloadOperationID: UUID?
     private var latestDownloadOperationID: UUID?
 
@@ -298,12 +299,13 @@ final class LocalModelManager: @unchecked Sendable {
                 return (false, nil, nil, nil)
             }
             let task = activeDownloadTask
-            // Capture the URL before cancelling so resume data can be stored under
-            // the exact URL the task was running against (resume data is URL-specific).
-            let taskURL = task?.currentRequest?.url ?? task?.originalRequest?.url
+            // Key resume data by the canonical sourceURL (not a redirected CDN URL) so
+            // `performDownload(from: sourceURL)` can retrieve it when resuming later.
+            let taskURL = activeDownloadSourceURL ?? task?.originalRequest?.url ?? task?.currentRequest?.url
             operationState.cancel()
             activeDownloadTask = nil
             activeDownloadSession = nil
+            activeDownloadSourceURL = nil
             activeDownloadOperationID = nil
             isDownloadInProgress = false
             return (true, task, taskURL, cancelledOperationID)
@@ -434,6 +436,7 @@ final class LocalModelManager: @unchecked Sendable {
                 throw URLError(.cancelled)
             }
             activeDownloadSession = session
+            activeDownloadSourceURL = sourceURL
             activeDownloadOperationID = operationID
             return pendingResumeDataBySourceURL.removeValue(forKey: sourceURL.absoluteString)
         }
@@ -443,6 +446,7 @@ final class LocalModelManager: @unchecked Sendable {
                 if activeDownloadSession === session, activeDownloadOperationID == operationID {
                     activeDownloadTask = nil
                     activeDownloadSession = nil
+                    activeDownloadSourceURL = nil
                     activeDownloadOperationID = nil
                 }
             }
@@ -651,6 +655,13 @@ extension LocalModelManager {
             sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
         ),
         DownloadableModel(
+            id: "ggml-base.en",
+            fileName: "ggml-base.en.bin",
+            displayName: PreferencesModelState.displayName(forModelID: "ggml-base.en"),
+            url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin")!,
+            sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"
+        ),
+        DownloadableModel(
             id: "ggml-small.en",
             fileName: "ggml-small.en.bin",
             displayName: PreferencesModelState.displayName(forModelID: "ggml-small.en"),
@@ -670,6 +681,13 @@ extension LocalModelManager {
             displayName: PreferencesModelState.displayName(forModelID: "ggml-large-v3-turbo"),
             url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin")!,
             sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+        ),
+        DownloadableModel(
+            id: "ggml-large-v3-turbo-q5_0",
+            fileName: "ggml-large-v3-turbo-q5_0.bin",
+            displayName: PreferencesModelState.displayName(forModelID: "ggml-large-v3-turbo-q5_0"),
+            url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")!,
+            sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
         ),
     ]
 }

@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/scrawl-voice.gif" alt="Scrawl turning speech into text in a note, live" width="480">
+  <img src="Config/scrawl-voice.gif" alt="Scrawl turning speech into text in a note, live" width="480">
 </p>
 
 ## Install
@@ -54,18 +54,19 @@ open /Applications/Scrawl.app
 
 Focus a text field, hold Right Option ⌥, speak, and release. Scrawl transcribes on-device and pastes the result at the cursor. Double-tap the hotkey to record hands-free, tap again to stop. Rebind the key in Settings → General.
 
-On first launch, grant Microphone and Accessibility when asked. Scrawl starts with Whisper `small.en` (466 MB), a fast English-only model that needs `whisper-cpp` from Homebrew. On Apple Silicon, the Models menu also offers Parakeet v3: one click, no extra binary, and your current model keeps working until the download finishes. Other Whisper sizes live in the same menu: `medium` (1.5 GB) handles other languages, `large-v3-turbo` (1.6 GB) is the most accurate.
+On first launch, grant Microphone and Accessibility when asked. Scrawl starts with Whisper `small.en` (466 MB), a fast English-only model that needs `whisper-cpp` from Homebrew. On Apple Silicon, the Models menu also offers Parakeet v3: one click, no extra binary, and your current model keeps working until the download finishes. Other Whisper sizes live in the same menu: `tiny.en`, `base.en`, `medium` (1.5 GB, multilingual), `large-v3-turbo` (1.6 GB), and `large-v3-turbo` Compact (`q5_0`).
 
 ## Features
 
 - **Fully local.** Audio never leaves your Mac.
 - **Pastes at the cursor.** Straight into the focused field, or the clipboard if an app blocks it.
 - **Parakeet v3 on Apple Silicon.** One-click download, no extra binary.
-- **Bring your own Whisper model.** Download a built-in size (tiny/small/medium/large-v3-turbo), or load any whisper.cpp ggml model.
+- **Bring your own Whisper model.** Download a built-in size (tiny/base/small/medium/large-v3-turbo/compact), or load any whisper.cpp ggml model.
+- **Writing styles & per-app tone.** Choose Formal, Casual, or Very Casual globally or per app — chat apps (Messages, Slack, Discord, WhatsApp) default to casual.
 - **Stays warm.** Keeps the model in memory between recordings, unloads it after an idle delay you pick. GPU by default, CPU fallback.
 - **Never records forever.** Recordings stop themselves at a limit you set (1 to 10 minutes), so a stuck key can't run your mic all day.
-- **Custom vocabulary.** Teach it the names, jargon, and acronyms you use.
-- **Local history.** Last 100 transcripts, searchable, on-device. One switch wipes them.
+- **Custom vocabulary & corrections.** Teach it the names, jargon, and acronyms you use, plus "when Scrawl hears X, write Y" replacements applied at paste.
+- **Local history.** Last 100 transcripts with target app and lifetime word count, searchable, on-device. One switch wipes them.
 - **Launch at login.** Start Scrawl in the menu bar when you sign in, from Settings → General.
 
 ## Bring your own model

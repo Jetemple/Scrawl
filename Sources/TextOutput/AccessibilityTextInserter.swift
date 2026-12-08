@@ -42,8 +42,19 @@ public struct AccessibilityFocusedTextInserter: FocusedTextInserting {
 
         // swiftlint:disable:next force_cast
         let element = focused as! AXUIElement
-        let role = copyStringAttribute(element, kAXRoleAttribute)
-        let subrole = copyStringAttribute(element, kAXSubroleAttribute)
+        guard case let .value(role) = copyStringAttribute(element, kAXRoleAttribute) else {
+            return false
+        }
+        let subrole: String?
+        switch copyStringAttribute(element, kAXSubroleAttribute) {
+        case let .value(value):
+            subrole = value
+        case .absent:
+            subrole = nil
+        case .failed:
+            // Fail closed on unexpected AX IPC/timeout errors so a password field cannot slip through.
+            return false
+        }
         guard AXTextInsertionPolicy.allowsInsertion(role: role, subrole: subrole) else { return false }
 
         var settable: DarwinBoolean = false
@@ -54,9 +65,25 @@ public struct AccessibilityFocusedTextInserter: FocusedTextInserting {
         return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 
-    private func copyStringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
+    private enum AXAttributeRead {
+        case value(String)
+        case absent
+        case failed
+    }
+
+    private func copyStringAttribute(_ element: AXUIElement, _ attribute: String) -> AXAttributeRead {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value as? String
+        let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        switch status {
+        case .success:
+            if let string = value as? String {
+                return .value(string)
+            }
+            return .absent
+        case .noValue, .attributeUnsupported:
+            return .absent
+        default:
+            return .failed
+        }
     }
 }
