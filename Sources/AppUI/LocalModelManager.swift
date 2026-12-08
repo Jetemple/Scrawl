@@ -153,6 +153,7 @@ final class LocalModelManager: @unchecked Sendable {
     private var operationState = ModelDownloadOperationState()
     private var activeDownloadTask: URLSessionDownloadTask?
     private var activeDownloadSession: URLSession?
+    private var activeDownloadSourceURL: URL?
     private var activeDownloadOperationID: UUID?
     private var latestDownloadOperationID: UUID?
 
@@ -298,12 +299,13 @@ final class LocalModelManager: @unchecked Sendable {
                 return (false, nil, nil, nil)
             }
             let task = activeDownloadTask
-            // Capture the URL before cancelling so resume data can be stored under
-            // the exact URL the task was running against (resume data is URL-specific).
-            let taskURL = task?.currentRequest?.url ?? task?.originalRequest?.url
+            // Key resume data by the canonical sourceURL (not a redirected CDN URL) so
+            // `performDownload(from: sourceURL)` can retrieve it when resuming later.
+            let taskURL = activeDownloadSourceURL ?? task?.originalRequest?.url ?? task?.currentRequest?.url
             operationState.cancel()
             activeDownloadTask = nil
             activeDownloadSession = nil
+            activeDownloadSourceURL = nil
             activeDownloadOperationID = nil
             isDownloadInProgress = false
             return (true, task, taskURL, cancelledOperationID)
@@ -434,6 +436,7 @@ final class LocalModelManager: @unchecked Sendable {
                 throw URLError(.cancelled)
             }
             activeDownloadSession = session
+            activeDownloadSourceURL = sourceURL
             activeDownloadOperationID = operationID
             return pendingResumeDataBySourceURL.removeValue(forKey: sourceURL.absoluteString)
         }
@@ -443,6 +446,7 @@ final class LocalModelManager: @unchecked Sendable {
                 if activeDownloadSession === session, activeDownloadOperationID == operationID {
                     activeDownloadTask = nil
                     activeDownloadSession = nil
+                    activeDownloadSourceURL = nil
                     activeDownloadOperationID = nil
                 }
             }

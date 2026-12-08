@@ -171,4 +171,25 @@ final class AppSettingsDecodingTests: XCTestCase {
         XCTAssertEqual(decoded.formatted("Hello there.", appBundleID: "com.example.notes"), "hello there")
         XCTAssertEqual(decoded.formatted("Hello there.", appBundleID: "com.example.other"), "Hello there.")
     }
+
+    func testUnrecognizedEnumValuesFallBackWithoutWipingOtherSettings() throws {
+        let json = """
+        {
+          "defaultModelID": "ggml-medium",
+          "selectedModelID": "ggml-medium",
+          "language": "fr",
+          "modelOffloadPolicy": "future_policy",
+          "maxRecordingDuration": "future_duration",
+          "writingStyle": "future_style"
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(decoded.selectedModelID, "ggml-medium")
+        XCTAssertEqual(decoded.language, "fr")
+        XCTAssertEqual(decoded.modelOffloadPolicy, .fiveMinutes)
+        XCTAssertEqual(decoded.maxRecordingDuration, .fiveMinutes)
+        XCTAssertEqual(decoded.writingStyle, .formal)
+    }
 }

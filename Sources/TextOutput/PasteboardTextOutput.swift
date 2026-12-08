@@ -40,6 +40,7 @@ public final class PasteboardTextOutput: TextOutputTarget, @unchecked Sendable {
     private let isSecureInputActive: @Sendable () -> Bool
     private let sendPasteCommand: @Sendable () throws -> Void
     private let pasteSettleDelayNanoseconds: UInt64
+    private let outputQueue = PasteboardOutputQueue()
 
     public init(
         pasteboard: NSPasteboard = .general,
@@ -59,6 +60,13 @@ public final class PasteboardTextOutput: TextOutputTarget, @unchecked Sendable {
     }
 
     public func output(_ text: String, markPrivate: Bool = true) async throws {
+        try await outputQueue.enqueue {
+            try await self.performOutputOnMain(text, markPrivate: markPrivate)
+        }
+    }
+
+    @MainActor
+    private func performOutputOnMain(_ text: String, markPrivate: Bool) async throws {
         guard isAccessibilityTrusted() else {
             throw TextOutputError.accessibilityPermissionRequired
         }
@@ -87,21 +95,16 @@ public final class PasteboardTextOutput: TextOutputTarget, @unchecked Sendable {
         }
 
         let changeCountAfterWrite = pasteboard.changeCount
-
-        do {
-            try sendPasteCommand()
-        } catch {
+        defer {
             if markPrivate {
                 snapshot.restoreIfUnchanged(into: pasteboard, expectedChangeCount: changeCountAfterWrite)
             }
-            throw error
         }
+
+        try sendPasteCommand()
 
         // Wait briefly to let the focused app consume Cmd+V before restoring clipboard.
         try await Task.sleep(nanoseconds: pasteSettleDelayNanoseconds)
-        if markPrivate {
-            snapshot.restoreIfUnchanged(into: pasteboard, expectedChangeCount: changeCountAfterWrite)
-        }
     }
 
     static func writeTranscript(_ text: String, to pasteboard: NSPasteboard, markPrivate: Bool = true) {
@@ -121,15 +124,83 @@ public final class PasteboardTextOutput: TextOutputTarget, @unchecked Sendable {
             throw TextOutputError.failedToCreateEventSource
         }
 
-        let keyCodeForV: CGKeyCode = 9
+        let keyCodeForV = virtualKeyCodeForV()
 
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCodeForV, keyDown: true)
-        keyDown?.flags = .maskCommand
-        keyDown?.post(tap: .cghidEventTap)
+        guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCodeForV, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCodeForV, keyDown: false)
+        else {
+            throw TextOutputError.failedToCreateEventSource
+        }
 
-        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCodeForV, keyDown: false)
-        keyUp?.flags = .maskCommand
-        keyUp?.post(tap: .cghidEventTap)
+        keyDown.flags = .maskCommand
+        keyDown.post(tap: .cghidEventTap)
+
+        keyUp.flags = .maskCommand
+        keyUp.post(tap: .cghidEventTap)
+    }
+
+    /// Resolves the virtual key code that produces `"v"` under the active keyboard layout
+    /// (e.g. Dvorak maps ANSI keyCode 9 to `"k"`), falling back to ANSI V (`kVK_ANSI_V`).
+    static func virtualKeyCodeForV() -> CGKeyCode {
+        let fallback = CGKeyCode(kVK_ANSI_V)
+        guard let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let rawLayoutData = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData)
+        else {
+            return fallback
+        }
+        let layoutData = Unmanaged<CFData>.fromOpaque(rawLayoutData).takeUnretainedValue() as Data
+        let keyboardType = UInt32(LMGetKbdType())
+        return layoutData.withUnsafeBytes { rawBuffer -> CGKeyCode in
+            guard let layoutPtr = rawBuffer.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else {
+                return fallback
+            }
+            for keyCode in UInt16(0)..<UInt16(128) {
+                var deadKeyState: UInt32 = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                var actualLength = 0
+                let status = UCKeyTranslate(
+                    layoutPtr,
+                    keyCode,
+                    UInt16(kUCKeyActionDown),
+                    0,
+                    keyboardType,
+                    OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                    &deadKeyState,
+                    chars.count,
+                    &actualLength,
+                    &chars
+                )
+                if status == noErr, actualLength == 1,
+                   let scalar = UnicodeScalar(chars[0]),
+                   String(scalar).lowercased() == "v"
+                {
+                    return CGKeyCode(keyCode)
+                }
+            }
+            return fallback
+        }
+    }
+}
+
+/// Serializes paste operations on `@MainActor` so overlapping dictations cannot interleave
+/// clipboard snapshots or restores across the settle sleep.
+private final class PasteboardOutputQueue: @unchecked Sendable {
+    private var inFlight = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    @MainActor
+    func enqueue<T>(_ operation: @MainActor () async throws -> T) async throws -> T {
+        while inFlight {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        inFlight = true
+        defer {
+            inFlight = false
+            if !waiters.isEmpty {
+                waiters.removeFirst().resume()
+            }
+        }
+        return try await operation()
     }
 }
 

@@ -107,6 +107,23 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(UpdateCheckOutcome.updateAvailable(release).availableRelease, release)
     }
 
+    func testRejectsDisallowedReleasePageURLs() {
+        let badURLs = [
+            "file:///Applications/Calculator.app",
+            "http://github.com/Jetemple/Scrawl/releases/tag/v0.1.0",
+            "https://evil.example/Jetemple/Scrawl/releases/tag/v0.1.0",
+            "https://github.com/OtherOwner/Scrawl/releases/tag/v0.1.0",
+        ]
+        for badURL in badURLs {
+            let payload = Data("{\"tag_name\": \"v0.1.0\", \"html_url\": \"\(badURL)\"}".utf8)
+            let result = UpdateChecker.outcome(fromReleaseData: payload, currentVersion: "0.0.16")
+            guard case let .failure(error) = result else {
+                return XCTFail("Expected rejection for \(badURL)")
+            }
+            XCTAssertEqual(error as? UpdateChecker.CheckError, .malformedResponse)
+        }
+    }
+
     private static let noon = Date(timeIntervalSince1970: 1_700_000_000)
 
     private static let releasePageURL = URL(string: "https://github.com/Jetemple/Scrawl/releases/tag/latest")!

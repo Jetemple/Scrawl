@@ -88,4 +88,41 @@ final class PasteboardTextOutputTests: XCTestCase {
 
         XCTAssertEqual(pasteboard.string(forType: .string), "transcript")
     }
+
+    func testOutputRestoresClipboardWhenCancelledDuringSettleSleep() async {
+        let pasteboard = makePasteboard(seed: "original")
+        let output = PasteboardTextOutput(
+            pasteboard: pasteboard,
+            isAccessibilityTrusted: { true },
+            isSecureInputActive: { false },
+            sendPasteCommand: {},
+            pasteSettleDelayNanoseconds: 5_000_000_000
+        )
+
+        let task = Task {
+            try await output.output("secret transcript", markPrivate: true)
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        task.cancel()
+        _ = await task.result
+
+        XCTAssertEqual(pasteboard.string(forType: .string), "original")
+    }
+
+    func testConcurrentOutputsSerializeAndRestoreOriginalClipboard() async throws {
+        let pasteboard = makePasteboard(seed: "original")
+        let output = PasteboardTextOutput(
+            pasteboard: pasteboard,
+            isAccessibilityTrusted: { true },
+            isSecureInputActive: { false },
+            sendPasteCommand: {},
+            pasteSettleDelayNanoseconds: 40_000_000
+        )
+
+        async let first: Void = output.output("first transcript", markPrivate: true)
+        async let second: Void = output.output("second transcript", markPrivate: true)
+        _ = try await (first, second)
+
+        XCTAssertEqual(pasteboard.string(forType: .string), "original")
+    }
 }

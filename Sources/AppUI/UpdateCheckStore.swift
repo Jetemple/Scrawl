@@ -21,7 +21,8 @@ final class UpdateCheckStore {
     var availableRelease: UpdateRelease? {
         guard let version = defaults.string(forKey: Self.versionKey),
               let urlString = defaults.string(forKey: Self.pageURLKey),
-              let pageURL = URL(string: urlString)
+              let pageURL = URL(string: urlString),
+              UpdateChecker.isAllowedReleasePageURL(pageURL)
         else {
             return nil
         }

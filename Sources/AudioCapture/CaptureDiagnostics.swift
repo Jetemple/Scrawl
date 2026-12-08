@@ -17,7 +17,13 @@ import Foundation
 /// `SCRAWL_CAPTURE_DIAGNOSTICS_DIR` redirects the log and the WAV copies elsewhere.
 public enum CaptureDiagnostics {
     public static var isEnabled: Bool {
-        ProcessInfo.processInfo.environment["SCRAWL_CAPTURE_DIAGNOSTICS"] != nil
+        guard let raw = ProcessInfo.processInfo.environment["SCRAWL_CAPTURE_DIAGNOSTICS"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        else {
+            return false
+        }
+        return raw == "1" || raw == "true" || raw == "yes"
     }
 
     /// Copy the finished recording aside and log the microphone's open time against the audio
@@ -35,6 +41,7 @@ public enum CaptureDiagnostics {
         let id = timestamp()
         let savedURL = directory.appendingPathComponent("capture-\(id).wav")
         try? FileManager.default.copyItem(at: audioURL, to: savedURL)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: savedURL.path)
 
         let fileSeconds = audioDurationSeconds(of: audioURL)
         append(to: directory, line: [
@@ -98,7 +105,12 @@ public enum CaptureDiagnostics {
                 .appendingPathComponent("Scrawl", isDirectory: true)
                 .appendingPathComponent("CaptureDiagnostics", isDirectory: true)
         }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         return directory
     }
 
@@ -122,6 +134,7 @@ public enum CaptureDiagnostics {
             try? handle.write(contentsOf: data)
         } else {
             try? data.write(to: logURL)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
         }
     }
 }

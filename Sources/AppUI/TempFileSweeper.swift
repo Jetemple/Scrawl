@@ -13,14 +13,18 @@ public enum TempFileSweeper {
     ]
 
     /// Remove matching files from `directory`. Never recurses. Never throws.
+    /// When `olderThan` is set, only files whose modification date is strictly earlier than
+    /// `olderThan` are removed, preventing a delayed launch sweep from deleting active files.
     public static func sweep(
         directory: URL,
-        prefixes: [String] = defaultPrefixes
+        prefixes: [String] = defaultPrefixes,
+        olderThan cutoffDate: Date? = nil
     ) {
         let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
         guard let contents = try? fm.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            includingPropertiesForKeys: keys,
             options: [.skipsSubdirectoryDescendants, .skipsPackageDescendants]
         ) else {
             return
@@ -28,11 +32,17 @@ public enum TempFileSweeper {
 
         for item in contents {
             // Only delete regular files — skip directories and symlinks
-            guard let resourceValues = try? item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+            guard let resourceValues = try? item.resourceValues(forKeys: Set(keys)),
                   resourceValues.isSymbolicLink != true,
                   resourceValues.isRegularFile == true
             else {
                 continue
+            }
+
+            if let cutoffDate {
+                guard let modifiedAt = resourceValues.contentModificationDate, modifiedAt < cutoffDate else {
+                    continue
+                }
             }
 
             let name = item.lastPathComponent

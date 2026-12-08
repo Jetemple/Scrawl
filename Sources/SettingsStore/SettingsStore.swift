@@ -176,12 +176,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         language = try container.decodeIfPresent(String.self, forKey: .language) ?? "en"
         modelsDirectoryPath = try container.decodeIfPresent(String.self, forKey: .modelsDirectoryPath)
         isTranscriptHistoryEnabled = try container.decodeIfPresent(Bool.self, forKey: .isTranscriptHistoryEnabled) ?? true
-        modelOffloadPolicy = try container.decodeIfPresent(ModelOffloadPolicy.self, forKey: .modelOffloadPolicy) ?? .fiveMinutes
+        modelOffloadPolicy = (try? container.decodeIfPresent(ModelOffloadPolicy.self, forKey: .modelOffloadPolicy)) ?? .fiveMinutes
         keepTranscriptsInClipboardHistory = try container.decodeIfPresent(Bool.self, forKey: .keepTranscriptsInClipboardHistory) ?? false
-        maxRecordingDuration = try container.decodeIfPresent(MaxRecordingDuration.self, forKey: .maxRecordingDuration) ?? .fiveMinutes
+        maxRecordingDuration = (try? container.decodeIfPresent(MaxRecordingDuration.self, forKey: .maxRecordingDuration)) ?? .fiveMinutes
         hasEverAuthorizedAccessibility = try container.decodeIfPresent(Bool.self, forKey: .hasEverAuthorizedAccessibility) ?? false
-        writingStyle = try container.decodeIfPresent(WritingStyle.self, forKey: .writingStyle) ?? .formal
-        if let stored = try container.decodeIfPresent([String: String].self, forKey: .appWritingStyles) {
+        writingStyle = (try? container.decodeIfPresent(WritingStyle.self, forKey: .writingStyle)) ?? .formal
+        if let stored = try? container.decodeIfPresent([String: String].self, forKey: .appWritingStyles) {
             appWritingStyles = stored.compactMapValues(WritingStyle.init(rawValue:))
         } else {
             // A seed matching the default would be an invisible no-op override, so skip it.
@@ -246,6 +246,12 @@ public final class SettingsStore: @unchecked Sendable {
     /// Use instead of a manual load → mutate → save sequence to prevent interleaved writes.
     public func mutate(_ transform: (inout AppSettings) -> Void) throws {
         try lock.withLock {
+            if let raw = defaults.data(forKey: key),
+               (try? JSONDecoder().decode(AppSettings.self, from: raw)) == nil,
+               defaults.data(forKey: "\(key).corrupt") == nil
+            {
+                defaults.set(raw, forKey: "\(key).corrupt")
+            }
             var settings = loadUnlocked()
             transform(&settings)
             try saveUnlocked(settings)

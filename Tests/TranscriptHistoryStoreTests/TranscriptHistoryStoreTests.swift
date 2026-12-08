@@ -185,6 +185,26 @@ final class TranscriptHistoryStoreTests: XCTestCase {
         XCTAssertEqual(record(text: "").wordCount, 0)
     }
 
+    func testClearBacksUpCorruptFileBeforeRecovering() throws {
+        let dir = temporaryDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appending(path: "history.json")
+        let corrupt = Data("{not valid json".utf8)
+        try corrupt.write(to: url)
+
+        let store = JSONTranscriptHistoryStore(fileURL: url)
+        XCTAssertNotNil(store.loadErrorDescription)
+
+        try store.clear()
+
+        XCTAssertNil(store.loadErrorDescription)
+        let backupURL = URL(fileURLWithPath: url.path + ".bak")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertEqual(try Data(contentsOf: backupURL), corrupt)
+    }
+
     private func record(text: String) -> TranscriptRecord {
         TranscriptRecord(id: UUID(), createdAt: Date(), text: text)
     }
