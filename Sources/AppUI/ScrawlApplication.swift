@@ -1463,13 +1463,13 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                 beginRecording(origin: .hotkeyHold)
             case .stopHoldRecording:
                 if recordingOrigin == .hotkeyHold {
-                    stopRecordingAndTranscribe(reason: "Hold release", isHoldRelease: true)
+                    stopRecordingAndTranscribe(reason: "Hold release", isHotkeyStop: true)
                 }
             case .startToggleRecording:
                 beginRecording(origin: .hotkeyToggle)
             case .stopToggleRecording:
                 if recordingOrigin == .hotkeyToggle {
-                    stopRecordingAndTranscribe(reason: "Toggle stop")
+                    stopRecordingAndTranscribe(reason: "Toggle stop", isHotkeyStop: true)
                 }
             }
         }
@@ -1528,13 +1528,14 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
 
     /// - Parameters:
-    ///   - isHoldRelease: the stop is a genuine push-to-talk key release, the one case that
-    ///     earns the trailing-word grace window. Derived from the call site, not the recording's
-    ///     origin, so a forced stop of a hold recording is not mistaken for a key release.
+    ///   - isHotkeyStop: the stop comes from releasing the dictation hotkey — either the
+    ///     push-to-talk release or the tap that ends a hands-free take — so it earns the
+    ///     trailing-word grace window. Derived from the call site, not the recording's origin,
+    ///     so a forced stop of a hotkey recording is not mistaken for a hotkey release.
     ///   - forced: the stop is unavoidable (system sleep, safety timeout). A forced stop
     ///     preempts an in-flight grace window and finalizes at once so the mic never lingers
     ///     past the moment it must close.
-    private func stopRecordingAndTranscribe(reason: String, isHoldRelease: Bool = false, forced: Bool = false) {
+    private func stopRecordingAndTranscribe(reason: String, isHotkeyStop: Bool = false, forced: Bool = false) {
         guard let activeOrigin = recordingOrigin else {
             return
         }
@@ -1542,7 +1543,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         let decision = CaptureStopDecision.decide(
             hasActiveCapture: true,
             isFinishing: isFinishingCapture,
-            isHoldRelease: isHoldRelease,
+            isHotkeyStop: isHotkeyStop,
             isForced: forced
         )
         guard decision != .ignore else {
@@ -1556,15 +1557,16 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         case .ignore:
             return
         case .finalizeNow:
-            // Deliberate (manual, toggle) or forced (sleep, safety timeout) stop — finalize at
-            // once. If a grace window was already running, drop it so it cannot finalize twice.
+            // Manual or forced (sleep, safety timeout) stop — finalize at once. If a grace
+            // window was already running, drop it so it cannot finalize twice.
             pendingGraceFinalize?.cancel()
             pendingGraceFinalize = nil
             finalizeRecordingAndTranscribe(activeOrigin: activeOrigin, reason: reason)
         case .finalizeAfterGrace:
-            // Push-to-talk release: keep the mic open for a short grace window before
-            // finalizing so a word still being spoken as the hotkey comes up still lands
-            // in the file. The overlay stays in its recording state during the window.
+            // Hotkey stop (push-to-talk release or hands-free toggle tap): keep the mic open
+            // for a short grace window before finalizing so a word still being spoken as the
+            // hotkey comes up still lands in the file. The overlay stays in its recording
+            // state during the window.
             isFinishingCapture = true
             let work = DispatchWorkItem { [weak self] in
                 self?.finalizeRecordingAndTranscribe(activeOrigin: activeOrigin, reason: reason)
