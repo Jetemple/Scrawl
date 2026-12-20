@@ -38,7 +38,9 @@ Upgrade later with `brew upgrade --cask scrawl`. Whisper models need the `whispe
 
 **Direct download**
 
-Grab `Scrawl-<version>.dmg` from the [latest release](https://github.com/Jetemple/Scrawl/releases/latest), open it, and drag Scrawl to Applications. The app is signed and notarized. Check for new versions any time from the menu bar: Scrawl icon, then "Check for Updates".
+Grab `Scrawl-<version>.dmg` from the [latest release](https://github.com/Jetemple/Scrawl/releases/latest), open it, and drag Scrawl to Applications. The app is signed and notarized.
+
+Scrawl checks GitHub for new releases about once a day while it’s running. The check sends no audio or transcripts. You can also choose **Check for Updates…** from the menu bar. Scrawl notifies you when an update is available, but you install it yourself using Homebrew or the latest DMG.
 
 **From source**
 

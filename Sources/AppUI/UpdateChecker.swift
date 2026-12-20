@@ -21,8 +21,8 @@ enum UpdateCheckOutcome: Equatable {
 }
 
 /// Asks GitHub for the newest published release and compares it against the
-/// running version. There is no background polling: the check runs only when
-/// the user picks "Check for Updates…" from the status menu.
+/// running version. UpdateCheckCoordinator schedules background checks and
+/// also handles manual requests from the status menu and About page.
 final class UpdateChecker {
     typealias Fetch = (URLRequest, @escaping (Result<Data, Error>) -> Void) -> Void
 
