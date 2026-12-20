@@ -89,6 +89,15 @@ final class CaptureDiagnosticsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    func testFalseyEnvironmentValuesKeepDiagnosticsDisabled() {
+        for value in ["0", "", "false", "no"] {
+            setenv("SCRAWL_CAPTURE_DIAGNOSTICS", value, 1)
+            XCTAssertFalse(CaptureDiagnostics.isEnabled, "Expected '\(value)' to keep diagnostics disabled")
+        }
+        setenv("SCRAWL_CAPTURE_DIAGNOSTICS", "1", 1)
+        XCTAssertTrue(CaptureDiagnostics.isEnabled)
+    }
+
     func testConcurrentEventsProduceCompleteLogLines() throws {
         let iterations = 100
         DispatchQueue.concurrentPerform(iterations: iterations) { index in

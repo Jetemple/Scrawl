@@ -18,9 +18,9 @@ final class TranscriptHistoryStoreTests: XCTestCase {
         try store.add(measured)
         XCTAssertEqual(JSONTranscriptHistoryStore(fileURL: fileURL).records(), [measured])
 
-        let legacy = """
+        let legacy = try XCTUnwrap("""
         [{"id":"00000000-0000-0000-0000-000000000001","createdAt":0,"text":"legacy"}]
-        """.data(using: .utf8)!
+        """.data(using: .utf8))
         try legacy.write(to: fileURL)
         let decodedLegacy = try XCTUnwrap(JSONTranscriptHistoryStore(fileURL: fileURL).records().first)
         XCTAssertNil(decodedLegacy.recordingDurationMS)
@@ -162,6 +162,47 @@ final class TranscriptHistoryStoreTests: XCTestCase {
         let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
         let permissions = attrs[.posixPermissions] as? Int
         XCTAssertEqual(permissions, 0o600, "history.json must be owner-read/write only (0600)")
+    }
+
+    func testRecordKeepsItsAppAndItIsOptional() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TranscriptHistoryStoreTests-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = JSONTranscriptHistoryStore(fileURL: url)
+
+        try store.add(TranscriptRecord(
+            id: UUID(), createdAt: Date(timeIntervalSince1970: 1), text: "hi", appBundleID: "com.apple.MobileSMS"
+        ))
+        try store.add(TranscriptRecord(id: UUID(), createdAt: Date(timeIntervalSince1970: 2), text: "no app"))
+
+        let records = JSONTranscriptHistoryStore(fileURL: url).records()
+        XCTAssertEqual(records.map(\.appBundleID), [nil, "com.apple.MobileSMS"])
+    }
+
+    func testWordCountSplitsOnWhitespace() {
+        XCTAssertEqual(record(text: "Hey, are you free tomorrow?").wordCount, 5)
+        XCTAssertEqual(record(text: "  spaced   out\nlines ").wordCount, 3)
+        XCTAssertEqual(record(text: "").wordCount, 0)
+    }
+
+    func testClearBacksUpCorruptFileBeforeRecovering() throws {
+        let dir = temporaryDirectory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appending(path: "history.json")
+        let corrupt = Data("{not valid json".utf8)
+        try corrupt.write(to: url)
+
+        let store = JSONTranscriptHistoryStore(fileURL: url)
+        XCTAssertNotNil(store.loadErrorDescription)
+
+        try store.clear()
+
+        XCTAssertNil(store.loadErrorDescription)
+        let backupURL = URL(fileURLWithPath: url.path + ".bak")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertEqual(try Data(contentsOf: backupURL), corrupt)
     }
 
     private func record(text: String) -> TranscriptRecord {

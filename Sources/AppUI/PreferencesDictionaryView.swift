@@ -23,6 +23,9 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
     private let resetButton = NSButton(title: "Reset Dictionary", target: nil, action: nil)
     private let editButton = NSButton(title: "Edit", target: nil, action: nil)
     private let deleteButton = NSButton(title: "Delete", target: nil, action: nil)
+    private let addCorrectionButton = NSButton(title: "Add Correction…", target: nil, action: nil)
+    /// Heard-as → written-as for correction pairs. Plain terms map to themselves.
+    private var corrections: [String: String] = [:]
     private var terms: [VocabularyTerm] = []
     private var visibleTerms: [VocabularyTerm] = []
     private var selectedValues: Set<String> = []
@@ -30,6 +33,7 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
     private weak var editorWindow: NSWindow?
     private var editorOriginal: String?
     private var editorField: NSTextField?
+    private var editorHeardField: NSTextField?
 
     private(set) var state = State.empty
     var visibleWrongValues: [String] {
@@ -61,7 +65,9 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
     }
 
     func update(entries: [DictionaryEntry], loadErrorDescription: String?) {
-        terms = entries.map { VocabularyTerm(value: $0.correct) }
+        // Rows are keyed by `wrong` so edit and delete address the stored entry.
+        terms = entries.map { VocabularyTerm(value: $0.wrong) }
+        corrections = Dictionary(entries.map { ($0.wrong, $0.correct) }, uniquingKeysWith: { first, _ in first })
         self.loadErrorDescription = loadErrorDescription
         applyFilter()
     }
@@ -82,7 +88,7 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
     func tableView(_: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
         guard visibleTerms.indices.contains(row) else { return nil }
         let cell = NSTableCellView()
-        let label = NSTextField(labelWithString: visibleTerms[row].value)
+        let label = NSTextField(labelWithString: displayText(for: visibleTerms[row].value))
         label.font = .systemFont(ofSize: 14)
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -93,6 +99,11 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
+    }
+
+    func displayText(for wrong: String) -> String {
+        guard let correct = corrections[wrong], correct != wrong else { return wrong }
+        return "\(wrong) → \(correct)"
     }
 
     func tableView(_: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
@@ -165,7 +176,14 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
         editButton.action = #selector(editSelected(_:))
         deleteButton.target = self
         deleteButton.action = #selector(deleteSelected(_:))
-        let actionBar = PreferencesPageSupport.makePinnedActionBar(leading: [editButton], trailing: [deleteButton])
+        PreferencesPageSupport.configureSecondaryButton(addCorrectionButton)
+        addCorrectionButton.target = self
+        addCorrectionButton.action = #selector(addCorrection(_:))
+        addCorrectionButton.toolTip = "Replace a word Scrawl keeps mishearing, like \"cloud code\" → \"Claude Code\"."
+        let actionBar = PreferencesPageSupport.makePinnedActionBar(
+            leading: [editButton, addCorrectionButton],
+            trailing: [deleteButton]
+        )
         actionBarView = actionBar
         let (workspace, listHeight) = PreferencesPageSupport.makeListWorkspace(
             scrollView: scrollView,
@@ -211,7 +229,12 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
     }
 
     private func applyFilter() {
-        visibleTerms = PreferencesContentState.filteredVocabulary(terms: terms, query: searchField.stringValue)
+        // Search the shown "heard → written" text so either side of a correction matches.
+        let matches = Set(PreferencesContentState.filteredVocabulary(
+            terms: terms.map { VocabularyTerm(value: displayText(for: $0.value)) },
+            query: searchField.stringValue
+        ).map(\.value))
+        visibleTerms = terms.filter { matches.contains(displayText(for: $0.value)) }
         let retained = visibleTerms.compactMap { term in
             selectedValues.contains { term.value.caseInsensitiveCompare($0) == .orderedSame } ? term.value : nil
         }
@@ -282,25 +305,43 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
         showEditor(original: selectedWrong)
     }
 
-    private func showEditor(original: String) {
+    @objc private func addCorrection(_: Any?) {
+        showEditor(original: nil)
+    }
+
+    /// Nil `original` adds a new entry. "Heard as" left empty saves a plain preferred term.
+    private func showEditor(original: String?) {
         guard let window else { return }
-        let field = NSTextField(string: original)
+        let correct = original.flatMap { corrections[$0] } ?? original ?? ""
+        let heard = original.flatMap { $0 == correct ? nil : $0 } ?? ""
+        let heardField = NSTextField(string: heard)
+        heardField.bezelStyle = .roundedBezel
+        heardField.placeholderString = "Optional, e.g. cloud code"
+        let field = NSTextField(string: correct)
         field.bezelStyle = .roundedBezel
+        field.placeholderString = "e.g. Claude Code"
         let cancel = NSButton(title: "Cancel", target: nil, action: nil)
         let save = NSButton(title: "Save", target: nil, action: nil)
         save.keyEquivalent = "\r"
         cancel.keyEquivalent = "\u{1b}" // Escape dismisses, matching macOS sheet convention.
-        let root = NSStackView(views: [NSTextField(labelWithString: "Preferred term"), field, NSStackView(views: [NSView(), cancel, save])])
+        let root = NSStackView(views: [
+            NSTextField(labelWithString: "Write as"),
+            field,
+            NSTextField(labelWithString: "When Scrawl hears"),
+            heardField,
+            NSStackView(views: [NSView(), cancel, save]),
+        ])
         root.orientation = .vertical
         root.alignment = .width
         root.spacing = 10
         root.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 150), styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "Edit Term"
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 210), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = original == nil ? "Add Correction" : "Edit Term"
         panel.contentView = root
         editorWindow = window
         editorOriginal = original
         editorField = field
+        editorHeardField = heardField
         cancel.target = self
         cancel.action = #selector(cancelEditor(_:))
         save.target = self
@@ -319,8 +360,9 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
         guard let field = editorField else { return }
         let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
+        let heard = (editorHeardField?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         sender.isEnabled = false
-        actions.save(editorOriginal, value, value) { [weak self] result in
+        actions.save(editorOriginal, heard.isEmpty ? value : heard, value) { [weak self] result in
             guard let self else { return }
             if case .success = result, let window = editorWindow, let sheet = window.attachedSheet {
                 window.endSheet(sheet)
@@ -336,6 +378,7 @@ final class PreferencesDictionaryView: NSView, NSTableViewDataSource, NSTableVie
     private func clearEditorState() {
         editorOriginal = nil
         editorField = nil
+        editorHeardField = nil
         editorWindow = nil
     }
 

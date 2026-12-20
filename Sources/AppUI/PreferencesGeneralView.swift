@@ -1,11 +1,18 @@
 import AppKit
 import Permissions
 import SettingsStore
+import WritingStyle
 
 final class PreferencesGeneralView: NSView {
     private static let hotkeyHelpLines = [
         "Press and hold: Record until release.",
         "Double-tap: Record until you tap again.",
+    ]
+
+    private static let styleHelpLines = [
+        "Formal leaves text as spoken.",
+        "Casual drops the final period.",
+        "Very Casual also lowercases everything.",
     ]
 
     private let hotkeyLabel = NSTextField(labelWithString: "")
@@ -16,12 +23,20 @@ final class PreferencesGeneralView: NSView {
     private let hotkeyButton = NSButton(title: "Set Hotkey…", target: nil, action: nil)
     private let offloadPopup = NSPopUpButton()
     private let maxRecordingPopup = NSPopUpButton()
+    private let stylePopup = NSPopUpButton()
+    private let stylePreviewLabel = NSTextField(labelWithString: "")
+    private let appStylesLabel = NSTextField(labelWithString: "")
+    private let appStylesButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    private var appStyles: [String: WritingStyle] = [:]
+    private var defaultStyle: WritingStyle = .formal
     private let clipboardHistoryCheckbox = NSButton(checkboxWithTitle: "Keep transcripts in clipboard history", target: nil, action: nil)
     private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
     private let setHotkey: () -> Void
     private let requestMicrophone: () -> Void
     private let requestAccessibility: () -> Void
     private let setModelOffloadPolicy: (ModelOffloadPolicy) -> Void
+    private let setWritingStyle: (WritingStyle) -> Void
+    private let setAppWritingStyle: (String, WritingStyle?) -> Void
     private let setMaxRecordingDuration: (MaxRecordingDuration) -> Void
     private let setKeepTranscriptsInClipboardHistory: (Bool) -> Void
     private let setLaunchAtLogin: (Bool) -> Void
@@ -40,6 +55,8 @@ final class PreferencesGeneralView: NSView {
         requestMicrophone: @escaping () -> Void,
         requestAccessibility: @escaping () -> Void,
         setModelOffloadPolicy: @escaping (ModelOffloadPolicy) -> Void,
+        setWritingStyle: @escaping (WritingStyle) -> Void = { _ in },
+        setAppWritingStyle: @escaping (String, WritingStyle?) -> Void = { _, _ in },
         setMaxRecordingDuration: @escaping (MaxRecordingDuration) -> Void = { _ in },
         setKeepTranscriptsInClipboardHistory: @escaping (Bool) -> Void = { _ in },
         setLaunchAtLogin: @escaping (Bool) -> Void = { _ in }
@@ -48,6 +65,8 @@ final class PreferencesGeneralView: NSView {
         self.requestMicrophone = requestMicrophone
         self.requestAccessibility = requestAccessibility
         self.setModelOffloadPolicy = setModelOffloadPolicy
+        self.setWritingStyle = setWritingStyle
+        self.setAppWritingStyle = setAppWritingStyle
         self.setMaxRecordingDuration = setMaxRecordingDuration
         self.setKeepTranscriptsInClipboardHistory = setKeepTranscriptsInClipboardHistory
         self.setLaunchAtLogin = setLaunchAtLogin
@@ -69,6 +88,16 @@ final class PreferencesGeneralView: NSView {
         let hotkeyUsageHint = "Hold to dictate. Double-tap to lock recording."
         hotkeyButton.toolTip = hotkeyUsageHint
         hotkeyLabel.toolTip = hotkeyUsageHint
+        stylePopup.addItems(withTitles: WritingStyle.allCases.map(\.displayName))
+        stylePopup.controlSize = .small
+        stylePopup.target = self
+        stylePopup.action = #selector(writingStyleChanged(_:))
+        stylePopup.toolTip = "Casual styles tidy punctuation after transcription."
+        appStylesButton.controlSize = .small
+        appStylesButton.bezelStyle = .push
+        appStylesButton.toolTip = "Give an app its own style. Other apps use the writing style above."
+        appStylesLabel.lineBreakMode = .byTruncatingTail
+        appStylesLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         offloadPopup.addItems(withTitles: ModelOffloadPolicy.allCases.map(\.displayName))
         offloadPopup.controlSize = .small
         offloadPopup.target = self
@@ -84,7 +113,7 @@ final class PreferencesGeneralView: NSView {
         // Each popup sizes to its own widest menu item ("10 minutes" vs "15 minutes"),
         // which leaves the stacked pair at visibly different widths; pin both to the wider.
         let popupWidth = ceil(max(offloadPopup.intrinsicContentSize.width, maxRecordingPopup.intrinsicContentSize.width))
-        for popup in [offloadPopup, maxRecordingPopup] {
+        for popup in [offloadPopup, maxRecordingPopup, stylePopup] {
             popup.translatesAutoresizingMaskIntoConstraints = false
             popup.widthAnchor.constraint(equalToConstant: popupWidth).isActive = true
         }
@@ -112,6 +141,17 @@ final class PreferencesGeneralView: NSView {
                     ),
                     PreferencesPageSupport.makeSettingControlRow(title: "Max recording length", control: maxRecordingPopup),
                     PreferencesPageSupport.makeSettingControlRow(title: "Offload model after", control: offloadPopup),
+                    PreferencesPageSupport.makeSettingControlRow(title: "Writing style", control: stylePopup),
+                    PreferencesPageSupport.makeSettingRow(
+                        title: "Preview",
+                        detail: stylePreviewLabel,
+                        helpLines: Self.styleHelpLines
+                    ),
+                    PreferencesPageSupport.makeSettingRow(
+                        title: "Per-app styles",
+                        detail: appStylesLabel,
+                        action: appStylesButton
+                    ),
                 ]),
                 PreferencesPageSupport.makeGroup(header: "Permissions", rows: [
                     PreferencesPageSupport.makeSettingRow(title: "Microphone", detail: microphoneLabel, action: microphoneButton),
@@ -146,6 +186,11 @@ final class PreferencesGeneralView: NSView {
         microphoneButton.isHidden = microphoneStatus == .authorized
         accessibilityButton.isHidden = accessibilityStatus == .authorized
         offloadPopup.selectItem(at: ModelOffloadPolicy.allCases.firstIndex(of: settings.modelOffloadPolicy) ?? 0)
+        stylePopup.selectItem(at: WritingStyle.allCases.firstIndex(of: settings.writingStyle) ?? 0)
+        refreshStylePreview(settings.writingStyle)
+        defaultStyle = settings.writingStyle
+        appStyles = settings.appWritingStyles
+        rebuildAppStylesMenu()
         maxRecordingPopup.selectItem(at: MaxRecordingDuration.allCases.firstIndex(of: settings.maxRecordingDuration) ?? 0)
         clipboardHistoryCheckbox.state = settings.keepTranscriptsInClipboardHistory ? .on : .off
         launchAtLoginCheckbox.state = launchAtLoginEnabled ? .on : .off
@@ -154,6 +199,100 @@ final class PreferencesGeneralView: NSView {
     func selectModelOffloadPolicy(_ policy: ModelOffloadPolicy) {
         offloadPopup.selectItem(at: ModelOffloadPolicy.allCases.firstIndex(of: policy) ?? 0)
         setModelOffloadPolicy(policy)
+    }
+
+    var writingStyleChoices: [String] {
+        stylePopup.itemTitles
+    }
+
+    var stylePreviewText: String {
+        stylePreviewLabel.stringValue
+    }
+
+    func selectWritingStyle(_ style: WritingStyle) {
+        stylePopup.selectItem(at: WritingStyle.allCases.firstIndex(of: style) ?? 0)
+        refreshStylePreview(style)
+        setWritingStyle(style)
+    }
+
+    var appStylesSummary: String {
+        appStylesLabel.stringValue
+    }
+
+    /// Pull-down menu: one submenu per app with an override, then "Add App…".
+    private func rebuildAppStylesMenu() {
+        // Overrides for apps that aren't installed (like an unused seed) stay stored but hidden.
+        let entries = appStyles
+            .compactMap { bundleID, style in Self.appName(for: bundleID).map { (bundleID: bundleID, name: $0, style: style) } }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        appStylesLabel.stringValue = entries.isEmpty
+            ? "Every app uses \(defaultStyle.displayName)"
+            : entries.map { "\($0.name): \($0.style.displayName)" }.joined(separator: ", ")
+        appStylesLabel.toolTip = appStylesLabel.stringValue
+
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Edit…", action: nil, keyEquivalent: "")
+        for entry in entries {
+            let item = NSMenuItem(title: entry.name, action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for style in WritingStyle.allCases {
+                let choice = NSMenuItem(title: style.displayName, action: #selector(appStyleChosen(_:)), keyEquivalent: "")
+                choice.target = self
+                choice.representedObject = [entry.bundleID, style.rawValue]
+                choice.state = style == entry.style ? .on : .off
+                submenu.addItem(choice)
+            }
+            submenu.addItem(.separator())
+            let remove = NSMenuItem(title: "Use Default", action: #selector(appStyleChosen(_:)), keyEquivalent: "")
+            remove.target = self
+            remove.representedObject = [entry.bundleID]
+            submenu.addItem(remove)
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        if !entries.isEmpty {
+            menu.addItem(.separator())
+        }
+        let add = NSMenuItem(title: "Add App…", action: #selector(addAppStyle(_:)), keyEquivalent: "")
+        add.target = self
+        menu.addItem(add)
+        appStylesButton.menu = menu
+    }
+
+    private static func appName(for bundleID: String) -> String? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return nil
+        }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    func setAppStyle(_ style: WritingStyle?, for bundleID: String) {
+        appStyles[bundleID] = style
+        rebuildAppStylesMenu()
+        setAppWritingStyle(bundleID, style)
+    }
+
+    @objc private func appStyleChosen(_ sender: NSMenuItem) {
+        guard let values = sender.representedObject as? [String], let bundleID = values.first else { return }
+        setAppStyle(values.count > 1 ? WritingStyle(rawValue: values[1]) : nil, for: bundleID)
+    }
+
+    @objc private func addAppStyle(_: NSMenuItem) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Choose"
+        panel.message = "Choose an app to give its own writing style."
+        guard panel.runModal() == .OK,
+              let url = panel.url,
+              let bundleID = Bundle(url: url)?.bundleIdentifier
+        else { return }
+        // A new override starts on the style that differs from the default, so adding one does something.
+        setAppStyle(appStyles[bundleID] ?? (defaultStyle == .formal ? .casual : .formal), for: bundleID)
+    }
+
+    private func refreshStylePreview(_ style: WritingStyle) {
+        stylePreviewLabel.stringValue = WritingStyleFormatter.apply(style: style, to: WritingStyle.previewSource)
     }
 
     private func updatePermissionLabel(_ label: NSTextField, status: PermissionStatus) {
@@ -213,6 +352,11 @@ final class PreferencesGeneralView: NSView {
 
     @objc private func requestAccessibilityAccess(_: NSButton) {
         requestAccessibility()
+    }
+
+    @objc private func writingStyleChanged(_ sender: NSPopUpButton) {
+        guard sender.indexOfSelectedItem >= 0 else { return }
+        selectWritingStyle(WritingStyle.allCases[sender.indexOfSelectedItem])
     }
 
     @objc private func modelOffloadChanged(_ sender: NSPopUpButton) {

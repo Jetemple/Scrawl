@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import OSLog
 
 /// Opt-in instrumentation for the recorder, enabled with `SCRAWL_CAPTURE_DIAGNOSTICS=1`.
 /// It exists to answer one question when a transcript comes back with its tail missing: was
@@ -12,12 +13,18 @@ import Foundation
 /// the working file as soon as transcription ends and there is otherwise nothing left to
 /// replay. Match a line to its transcript through the transcript history's timestamps.
 ///
-/// Disabled by default and entirely side-effect-free when the variable is unset: every
-/// recording is kept on disk while it is on, so it is a debugging tool, not a setting.
-/// `SCRAWL_CAPTURE_DIAGNOSTICS_DIR` redirects the log and the WAV copies elsewhere.
+/// The opt-in file diagnostics keep every recording on disk while enabled, so they are a
+/// debugging tool, not a setting. `SCRAWL_CAPTURE_DIAGNOSTICS_DIR` redirects those files.
+/// Level rejections also emit a separate system log entry with only aggregate metrics.
 public enum CaptureDiagnostics {
     public static var isEnabled: Bool {
-        ProcessInfo.processInfo.environment["SCRAWL_CAPTURE_DIAGNOSTICS"] != nil
+        guard let raw = ProcessInfo.processInfo.environment["SCRAWL_CAPTURE_DIAGNOSTICS"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        else {
+            return false
+        }
+        return raw == "1" || raw == "true" || raw == "yes"
     }
 
     /// Copy the finished recording aside and log the microphone's open time against the audio
@@ -35,6 +42,7 @@ public enum CaptureDiagnostics {
         let id = timestamp()
         let savedURL = directory.appendingPathComponent("capture-\(id).wav")
         try? FileManager.default.copyItem(at: audioURL, to: savedURL)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: savedURL.path)
 
         let fileSeconds = audioDurationSeconds(of: audioURL)
         append(to: directory, line: [
@@ -75,6 +83,23 @@ public enum CaptureDiagnostics {
         ].map { "\($0.0)=\($0.1)" }.joined(separator: " "))
     }
 
+    private static let levelLog = Logger(subsystem: "com.jetemple.scrawl", category: "AudioLevel")
+
+    /// Always log aggregate rejection metrics locally, without retaining the audio.
+    static func logLevelRejection(
+        reason: String,
+        sampleCount: Int,
+        rms: Double,
+        analysis: AudioAnalysis,
+        requiredActiveSeconds: Double
+    ) {
+        levelLog.notice("""
+        Audio rejected: reason=\(reason, privacy: .public) samples=\(sampleCount) rms=\(rms) \
+        longestActive=\(analysis.longestActiveSeconds)s totalActive=\(analysis.totalActiveSeconds)s \
+        requiredActive=\(requiredActiveSeconds)s
+        """)
+    }
+
     private static func seconds(_ value: Double) -> String {
         String(format: "%.2fs", value)
     }
@@ -98,7 +123,12 @@ public enum CaptureDiagnostics {
                 .appendingPathComponent("Scrawl", isDirectory: true)
                 .appendingPathComponent("CaptureDiagnostics", isDirectory: true)
         }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         return directory
     }
 
@@ -122,6 +152,7 @@ public enum CaptureDiagnostics {
             try? handle.write(contentsOf: data)
         } else {
             try? data.write(to: logURL)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
         }
     }
 }

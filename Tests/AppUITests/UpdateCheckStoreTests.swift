@@ -43,5 +43,12 @@ final class UpdateCheckStoreTests: XCTestCase {
         XCTAssertEqual(UpdateCheckStore(defaults: defaults).lastCheckDate, Date(timeIntervalSince1970: 2))
     }
 
+    func testIgnoresCachedReleaseWithDisallowedURL() {
+        defaults.set("0.1.0", forKey: "scrawl.update.availableVersion")
+        defaults.set("file:///etc/passwd", forKey: "scrawl.update.availablePageURL")
+
+        XCTAssertNil(UpdateCheckStore(defaults: defaults).availableRelease)
+    }
+
     private static let pageURL = URL(string: "https://github.com/Jetemple/Scrawl/releases/tag/v0.0.13")!
 }

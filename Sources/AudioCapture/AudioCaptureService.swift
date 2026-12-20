@@ -317,27 +317,36 @@ public final class AudioCaptureService: AudioCaptureServing, @unchecked Sendable
     /// `analyzeCaptureFile(at:)`. Removes a rejected file, like the legacy code.
     private static func verdict(samples: [Int16], config: AudioCaptureConfig, removing outputURL: URL) throws -> AudioAnalysis {
         // Decode once and run the fused silence/active analysis on the same samples.
-        let analysis = AudioLevelAnalyzer.analyze(
+        let (analysis, rms) = AudioLevelAnalyzer.measure(
             samples: samples,
             sampleRate: config.sampleRate,
             silenceThresholdRMS: config.silenceThresholdRMS,
             windowSeconds: config.activeWindowSeconds,
             activeRMS: config.activeWindowRMS
         )
-        if samples.isEmpty || analysis.isSilent {
-            try? FileManager.default.removeItem(at: outputURL)
-            throw AudioCaptureError.audioLevelTooLow
-        }
-
-        let activeSeconds: Double = if config.usesSustainedActiveDuration {
-            analysis.longestActiveSeconds
-        } else {
-            analysis.totalActiveSeconds
-        }
+        let activeSeconds = config.usesSustainedActiveDuration
+            ? analysis.longestActiveSeconds
+            : analysis.totalActiveSeconds
         let requiredActiveSeconds = config.usesSustainedActiveDuration
             ? config.minimumSustainedActiveSeconds
             : config.minimumActiveSeconds
-        if activeSeconds < requiredActiveSeconds {
+        let rejectionReason: String? = if samples.isEmpty {
+            "noDecodedSamples"
+        } else if analysis.isSilent {
+            "belowSilenceFloor"
+        } else if activeSeconds < requiredActiveSeconds {
+            "insufficientActiveAudio"
+        } else {
+            nil
+        }
+        if let rejectionReason {
+            CaptureDiagnostics.logLevelRejection(
+                reason: rejectionReason,
+                sampleCount: samples.count,
+                rms: rms,
+                analysis: analysis,
+                requiredActiveSeconds: requiredActiveSeconds
+            )
             try? FileManager.default.removeItem(at: outputURL)
             throw AudioCaptureError.audioLevelTooLow
         }

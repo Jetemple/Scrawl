@@ -82,6 +82,8 @@ public final class WhisperCppProvider: ModelRetainingTranscriptionProvider, @unc
             }
         }
 
+        try Task.checkCancellation()
+
         do {
             return try await transcribeOnce(
                 request: request,
@@ -201,6 +203,12 @@ public final class WhisperCppProvider: ModelRetainingTranscriptionProvider, @unc
             timeoutSeconds: config.transcriptionTimeoutSeconds
         )
 
+        stderrPipe.fileHandleForReading.readabilityHandler = nil
+        try? stderrPipe.fileHandleForWriting.close()
+        if let remaining = try? stderrPipe.fileHandleForReading.readToEnd(), !remaining.isEmpty {
+            stderrCapture.append(remaining)
+        }
+
         let stderr = stderrCapture.string()
 
         guard exitCode == 0 else {
@@ -266,6 +274,9 @@ public final class WhisperCppProvider: ModelRetainingTranscriptionProvider, @unc
             }
         }
         if error is CancellationError {
+            return .rethrow
+        }
+        if let urlError = error as? URLError, urlError.code == .cancelled {
             return .rethrow
         }
         return .shutdownAndFallback
@@ -454,41 +465,57 @@ public final class WhisperCppProvider: ModelRetainingTranscriptionProvider, @unc
         return cleaned
     }
 
+    private static func terminateWithEscalation(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        // Escalate to SIGKILL if the process ignores SIGTERM
+        Task.detached {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+    }
+
     func runAndWait(
         process: Process,
         timeoutSeconds: Int
     ) async throws -> Int32 {
-        try await withThrowingTaskGroup(of: Int32.self) { group in
+        try Task.checkCancellation()
+
+        return try await withThrowingTaskGroup(of: Int32.self) { group in
             group.addTask {
-                try await withCheckedThrowingContinuation { continuation in
-                    do {
-                        process.terminationHandler = { process in
-                            continuation.resume(returning: process.terminationStatus)
+                try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { continuation in
+                        if Task.isCancelled {
+                            continuation.resume(throwing: CancellationError())
+                            return
                         }
-                        try process.run()
-                    } catch {
-                        process.terminationHandler = nil
-                        continuation.resume(
-                            throwing: TranscriptionError.executionFailed(
-                                "Failed to launch whisper.cpp: \(error.localizedDescription)"
+                        do {
+                            process.terminationHandler = { process in
+                                continuation.resume(returning: process.terminationStatus)
+                            }
+                            try process.run()
+                            if Task.isCancelled {
+                                Self.terminateWithEscalation(process)
+                            }
+                        } catch {
+                            process.terminationHandler = nil
+                            continuation.resume(
+                                throwing: TranscriptionError.executionFailed(
+                                    "Failed to launch whisper.cpp: \(error.localizedDescription)"
+                                )
                             )
-                        )
+                        }
                     }
+                } onCancel: {
+                    Self.terminateWithEscalation(process)
                 }
             }
 
             group.addTask {
                 try await Task.sleep(nanoseconds: UInt64(max(timeoutSeconds, 1)) * 1_000_000_000)
-                if process.isRunning {
-                    process.terminate()
-                    // Escalate to SIGKILL if the process ignores SIGTERM
-                    Task.detached {
-                        try? await Task.sleep(nanoseconds: 3_000_000_000)
-                        if process.isRunning {
-                            kill(process.processIdentifier, SIGKILL)
-                        }
-                    }
-                }
+                Self.terminateWithEscalation(process)
                 throw TranscriptionError.timedOut(seconds: timeoutSeconds)
             }
 

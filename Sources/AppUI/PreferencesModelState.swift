@@ -209,12 +209,16 @@ enum PreferencesModelState {
             return LocalModelManager.parakeetDisplayName
         case "ggml-tiny.en":
             return "Tiny (English)"
+        case "ggml-base.en":
+            return "Base (English)"
         case "ggml-small.en":
             return "Small (English)"
         case "ggml-medium":
             return "Medium"
         case "ggml-large-v3-turbo":
             return "Large v3 Turbo"
+        case "ggml-large-v3-turbo-q5_0":
+            return "Large v3 Turbo (Compact)"
         default:
             if normalized.hasPrefix("ggml-") {
                 return String(normalized.dropFirst(5))
@@ -237,12 +241,16 @@ enum PreferencesModelState {
             "Fastest on-device"
         case "tiny.en":
             "Smallest English"
+        case "base.en":
+            "Quick English"
         case "small.en":
             "Fast English"
         case "medium":
             "Multilingual"
         case "large-v3-turbo":
             "Most accurate"
+        case "large-v3-turbo-q5_0":
+            "Near-best accuracy, a third the size"
         default:
             "Custom Whisper model"
         }

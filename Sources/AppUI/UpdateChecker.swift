@@ -21,13 +21,14 @@ enum UpdateCheckOutcome: Equatable {
 }
 
 /// Asks GitHub for the newest published release and compares it against the
-/// running version. There is no background polling: the check runs only when
-/// the user picks "Check for Updates…" from the status menu.
+/// running version. UpdateCheckCoordinator schedules background checks and
+/// also handles manual requests from the status menu and About page.
 final class UpdateChecker {
     typealias Fetch = (URLRequest, @escaping (Result<Data, Error>) -> Void) -> Void
 
     enum CheckError: Error, Equatable {
         case malformedResponse
+        case unexpectedStatus(Int)
     }
 
     static let latestReleaseURL = URL(string: "https://api.github.com/repos/Jetemple/Scrawl/releases/latest")!
@@ -71,9 +72,19 @@ final class UpdateChecker {
         }
     }
 
+    static func isAllowedReleasePageURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "github.com"
+        else {
+            return false
+        }
+        return url.path.lowercased().hasPrefix("/jetemple/scrawl/")
+    }
+
     static func outcome(fromReleaseData data: Data, currentVersion: String) -> Result<UpdateCheckOutcome, Error> {
         guard let release = try? JSONDecoder().decode(LatestReleasePayload.self, from: data),
-              let pageURL = URL(string: release.htmlURL)
+              let pageURL = URL(string: release.htmlURL),
+              isAllowedReleasePageURL(pageURL)
         else {
             return .failure(CheckError.malformedResponse)
         }
@@ -110,9 +121,11 @@ final class UpdateChecker {
     }
 
     private static func urlSessionFetch(request: URLRequest, completion: @escaping (Result<Data, Error>) -> Void) {
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        URLSession.shared.dataTask(with: request) { data, response, error in
             if let error {
                 completion(.failure(error))
+            } else if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                completion(.failure(CheckError.unexpectedStatus(http.statusCode)))
             } else {
                 completion(.success(data ?? Data()))
             }

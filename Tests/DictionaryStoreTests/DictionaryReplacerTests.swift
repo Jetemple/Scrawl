@@ -51,11 +51,46 @@ final class DictionaryReplacerTests: XCTestCase {
         XCTAssertEqual(JSONDictionaryStore(fileURL: fileURL).terms().map(\.value), ["Anduril", "Postgres"])
     }
 
-    func testAppliesCaseInsensitiveReplacement() {
+    func testAppliesCaseInsensitiveMatchWithSavedCasingExactly() {
         let entries = [DictionaryEntry(wrong: "whispr", correct: "Whisper")]
         let result = DictionaryReplacer.apply(entries: entries, to: "whispr and WHISPR and Whispr")
 
-        XCTAssertEqual(result, "whisper and WHISPER and Whisper")
+        XCTAssertEqual(result, "Whisper and Whisper and Whisper")
+    }
+
+    func testMatchesWholeWordsOnly() {
+        let entries = [DictionaryEntry(wrong: "test", correct: "exam")]
+        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "this is a test"), "this is a exam")
+        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "Testing the attest"), "Testing the attest")
+    }
+
+    func testNonWordTermsMatchStandaloneButNotEmbedded() {
+        let plus = [DictionaryEntry(wrong: "c++", correct: "C++")]
+        XCTAssertEqual(DictionaryReplacer.apply(entries: plus, to: "I write c++ daily"), "I write C++ daily")
+        XCTAssertEqual(DictionaryReplacer.apply(entries: plus, to: "c++17 is newer"), "c++17 is newer")
+        let wave = [DictionaryEntry(wrong: "👋", correct: "hello")]
+        XCTAssertEqual(DictionaryReplacer.apply(entries: wave, to: "👋 there"), "hello there")
+    }
+
+    func testDuplicateWrongValuesApplyDeterministically() {
+        let entries = [
+            DictionaryEntry(wrong: "wispr", correct: "Whisper"),
+            DictionaryEntry(wrong: "wispr", correct: "WISPR"),
+        ]
+        let flipped = entries.reversed()
+        let first = DictionaryReplacer.apply(entries: entries, to: "wispr")
+        let second = DictionaryReplacer.apply(entries: Array(flipped), to: "wispr")
+        XCTAssertEqual(first, second)
+    }
+
+    func testLongerPhrasesWinRegardlessOfEntryOrder() {
+        let entries = [
+            DictionaryEntry(wrong: "sync thing", correct: "Syncthing"),
+            DictionaryEntry(wrong: "thing", correct: "THING"),
+        ]
+        let flipped = entries.reversed()
+        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "sync thing"), "Syncthing")
+        XCTAssertEqual(DictionaryReplacer.apply(entries: Array(flipped), to: "sync thing"), "Syncthing")
     }
 
     func testNoChangeWhenDictionaryIsEmpty() {
@@ -232,10 +267,10 @@ final class DictionaryReplacerTests: XCTestCase {
             DictionaryEntry(wrong: "hello", correct: "goodbye"),
         ]
         XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "a b"), "c c") // chaining
-        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "SS ss"), "SS-OUT ss-out")
-        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "STRASSE"), "STRCSS-OUTE") // chained then ss
+        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "SS ss"), "SS-out SS-out")
+        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "STRASSE"), "STRASSE") // whole-word: no match inside
         XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "İ"), "İ")
-        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "hELLO hello HELLO"), "goodbye goodbye GOODBYE")
+        XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "hELLO hello HELLO"), "goodbye goodbye goodbye")
         XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: " he"), " he")
         XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "123"), "123")
         XCTAssertEqual(DictionaryReplacer.apply(entries: entries, to: "👋 hello"), "👋 goodbye")
@@ -254,7 +289,7 @@ final class DictionaryReplacerTests: XCTestCase {
             DictionaryEntry(wrong: "hello", correct: "BYE"),
             DictionaryEntry(wrong: "he", correct: "HA"),
         ]
-        XCTAssertEqual(DictionaryReplacer.apply(entries: shortFirst, to: "well hello"), "well hallo")
-        XCTAssertEqual(DictionaryReplacer.apply(entries: longFirst, to: "well hello"), "well bye")
+        XCTAssertEqual(DictionaryReplacer.apply(entries: shortFirst, to: "well hello"), "well BYE")
+        XCTAssertEqual(DictionaryReplacer.apply(entries: longFirst, to: "well hello"), "well BYE")
     }
 }

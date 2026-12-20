@@ -2,36 +2,36 @@
 import XCTest
 
 final class CaptureStopDecisionTests: XCTestCase {
-    /// Push-to-talk release is the one case a trailing word can still be in flight, so it
-    /// alone earns the grace window.
-    func testHoldReleaseFinalizesAfterGrace() {
+    /// Both hotkey stops — push-to-talk release and the tap that ends a hands-free take —
+    /// happen while the last word can still be in flight, so both earn the grace window.
+    func testHotkeyStopFinalizesAfterGrace() {
         XCTAssertEqual(
             CaptureStopDecision.decide(
-                hasActiveCapture: true, isFinishing: false, isHoldRelease: true, isForced: false
+                hasActiveCapture: true, isFinishing: false, isHotkeyStop: true, isForced: false
             ),
             .finalizeAfterGrace
         )
     }
 
-    /// Deliberate (manual, toggle) and forced (sleep, safety timeout) stops finalize at once:
-    /// the grace window would only add latency, and lingering past a sleep-driven stop keeps
-    /// the mic live exactly when it must not be.
-    func testNonHoldStopFinalizesImmediately() {
+    /// Manual and forced (sleep, safety timeout) stops finalize at once: the grace window would
+    /// only add latency, and lingering past a sleep-driven stop keeps the mic live exactly when
+    /// it must not be.
+    func testManualStopFinalizesImmediately() {
         XCTAssertEqual(
             CaptureStopDecision.decide(
-                hasActiveCapture: true, isFinishing: false, isHoldRelease: false, isForced: false
+                hasActiveCapture: true, isFinishing: false, isHotkeyStop: false, isForced: false
             ),
             .finalizeNow
         )
     }
 
-    /// A forced stop of a hold recording (sleep or safety timeout while the key is still down)
-    /// is not a key release, so it finalizes now rather than opening a grace window that would
+    /// A forced stop of a recording (sleep or safety timeout while the key is still down) is
+    /// not a hotkey release, so it finalizes now rather than opening a grace window that would
     /// hold the mic past the moment it must close.
-    func testForcedStopOfHoldRecordingFinalizesImmediately() {
+    func testForcedStopFinalizesImmediately() {
         XCTAssertEqual(
             CaptureStopDecision.decide(
-                hasActiveCapture: true, isFinishing: false, isHoldRelease: false, isForced: true
+                hasActiveCapture: true, isFinishing: false, isHotkeyStop: false, isForced: true
             ),
             .finalizeNow
         )
@@ -41,7 +41,7 @@ final class CaptureStopDecisionTests: XCTestCase {
     func testNoActiveCaptureIsIgnored() {
         XCTAssertEqual(
             CaptureStopDecision.decide(
-                hasActiveCapture: false, isFinishing: false, isHoldRelease: true, isForced: false
+                hasActiveCapture: false, isFinishing: false, isHotkeyStop: true, isForced: false
             ),
             .ignore
         )
@@ -52,13 +52,13 @@ final class CaptureStopDecisionTests: XCTestCase {
     func testStopWhileFinishingIsIgnored() {
         XCTAssertEqual(
             CaptureStopDecision.decide(
-                hasActiveCapture: true, isFinishing: true, isHoldRelease: true, isForced: false
+                hasActiveCapture: true, isFinishing: true, isHotkeyStop: true, isForced: false
             ),
             .ignore
         )
         XCTAssertEqual(
             CaptureStopDecision.decide(
-                hasActiveCapture: true, isFinishing: true, isHoldRelease: false, isForced: false
+                hasActiveCapture: true, isFinishing: true, isHotkeyStop: false, isForced: false
             ),
             .ignore
         )
@@ -70,7 +70,7 @@ final class CaptureStopDecisionTests: XCTestCase {
     func testForcedStopPreemptsGraceWindow() {
         XCTAssertEqual(
             CaptureStopDecision.decide(
-                hasActiveCapture: true, isFinishing: true, isHoldRelease: false, isForced: true
+                hasActiveCapture: true, isFinishing: true, isHotkeyStop: false, isForced: true
             ),
             .finalizeNow
         )
