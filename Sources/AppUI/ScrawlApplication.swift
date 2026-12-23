@@ -72,13 +72,17 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var isFinishingCapture = false
     /// The scheduled grace-window finalize, held so a forced stop (sleep, safety timeout) can
     /// cancel it and finalize at once instead of letting two finalizes run.
-    private var pendingGraceFinalize: DispatchWorkItem?
+    var pendingGraceFinalize: DispatchWorkItem?
+    var trailingSpeech = TrailingSpeechDetector()
+    var micLevelTimer: Timer?
+    var stopRequestedAt: TimeInterval?
+    var micClosedAt: TimeInterval?
 
-    /// How long the microphone stays open after a stop is requested. AVAudioRecorder
+    /// The longest the microphone stays open after a stop is requested. AVAudioRecorder
     /// finalizes the file the instant it is stopped, so a word still being spoken as
     /// the hotkey is released is simply never recorded. Keeping capture running for a
     /// brief grace window lets that trailing word land in the file; if the user has
-    /// already stopped talking it is harmless silence the transcriber ignores.
+    /// already stopped talking, `TrailingSpeechDetector` closes it sooner.
     private static let captureGraceSeconds: TimeInterval = 0.3
     private var insertionTargetApp: NSRunningApplication?
     private var lastExternalActiveApp: NSRunningApplication?
@@ -1519,6 +1523,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             activeOperationGeneration.beginActiveOperation()
             updateRecordingActionRows()
             scheduleSafetyStopTimer()
+            startTrailingSpeechDetection()
             runtime.overlayController.setState(.recording)
             updateStatusIcon()
             setStatus("Recording...")
@@ -1552,6 +1557,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         recordingSafetyTimer?.invalidate()
         recordingSafetyTimer = nil
+        let stopRequestedAt = ProcessInfo.processInfo.systemUptime
+        self.stopRequestedAt = stopRequestedAt
 
         switch decision {
         case .ignore:
@@ -1568,6 +1575,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             // hotkey comes up still lands in the file. The overlay stays in its recording
             // state during the window.
             isFinishingCapture = true
+            trailingSpeech.stopRequested(at: stopRequestedAt)
             let work = DispatchWorkItem { [weak self] in
                 self?.finalizeRecordingAndTranscribe(activeOrigin: activeOrigin, reason: reason)
             }
@@ -1579,6 +1587,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     private func finalizeRecordingAndTranscribe(activeOrigin: RecordingOrigin, reason: String) {
         isFinishingCapture = false
         pendingGraceFinalize = nil
+        stopTrailingSpeechDetection()
+        micClosedAt = ProcessInfo.processInfo.systemUptime
 
         let audioURL: URL
         let recordingDurationMS = recordingStartedAt.map { Int(Date().timeIntervalSince($0) * 1000) }
@@ -2121,8 +2131,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         {
             return .failed("Superseded by a newer operation")
         }
-        Self.restoreFocus(to: target)
-        try? await Task.sleep(nanoseconds: 180_000_000)
+        await focusForPaste(target, isDictation: operationGeneration != nil)
         if let operationGeneration,
            operationGeneration != activeOperationGeneration.current || isCapturingHotkey
         {
@@ -2130,6 +2139,9 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
         do {
             let keepInHistory = runtime.settingsStore.load().keepTranscriptsInClipboardHistory
+            if operationGeneration != nil {
+                logStopTiming()
+            }
             try await runtime.textOutputTarget.output(text, markPrivate: !keepInHistory)
             return .pasted
         } catch TextOutputError.secureInputActive {
@@ -2199,14 +2211,6 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             return description
         }
         return String(describing: error)
-    }
-
-    @MainActor
-    private static func restoreFocus(to app: NSRunningApplication?) {
-        guard let app, !app.isTerminated else {
-            return
-        }
-        _ = app.activate(options: [.activateAllWindows])
     }
 
     @MainActor
