@@ -40,10 +40,11 @@ final class RoutingTranscriptionProviderTests: XCTestCase {
         let router = RoutingTranscriptionProvider(whisperProvider: whisper, parakeetProvider: parakeet)
         let url = URL(filePath: "/tmp/recording.wav")
 
-        await router.followRecording(at: url, modelID: "ggml-small.en")
+        await router.followRecording(at: url, modelID: "ggml-small.en", vocabulary: ["Codex"])
         XCTAssertEqual(parakeet.followedURLs, [])
-        await router.followRecording(at: url, modelID: TranscriptionModelID.parakeetV3)
+        await router.followRecording(at: url, modelID: TranscriptionModelID.parakeetV3, vocabulary: ["Codex"])
         XCTAssertEqual(parakeet.followedURLs, [url])
+        XCTAssertEqual(parakeet.followedVocabulary, ["Codex"])
     }
 
     func testParakeetModelIDFallsBackToWhisperWhenParakeetProviderIsUnavailable() async throws {
@@ -137,6 +138,7 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
     private var _prepareModelIDs: [String] = []
     private var _idleOffloadSeconds: TimeInterval?
     private var _followedURLs: [URL] = []
+    private var _followedVocabulary: [String] = []
     private var _shutdownCount = 0
     var preparationProgress: ModelPreparationProgress?
 
@@ -164,6 +166,10 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
         lock.withLock { _followedURLs }
     }
 
+    var followedVocabulary: [String] {
+        lock.withLock { _followedVocabulary }
+    }
+
     var shutdownCount: Int {
         lock.withLock { _shutdownCount }
     }
@@ -175,9 +181,10 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
         return TranscriptionResult(text: resultText, latencyMS: 1)
     }
 
-    func followRecording(at url: URL, modelID _: String) async {
+    func followRecording(at url: URL, modelID _: String, vocabulary: [String]) async {
         lock.withLock {
             _followedURLs.append(url)
+            _followedVocabulary = vocabulary
         }
     }
 

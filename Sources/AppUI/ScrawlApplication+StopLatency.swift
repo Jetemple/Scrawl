@@ -72,6 +72,7 @@ extension StatusBarAppDelegate {
         else {
             return
         }
-        Task { await provider.followRecording(at: url, modelID: modelID) }
+        let vocabulary = runtime.dictionaryStore.terms().map(\.value)
+        Task { await provider.followRecording(at: url, modelID: modelID, vocabulary: vocabulary) }
     }
 }

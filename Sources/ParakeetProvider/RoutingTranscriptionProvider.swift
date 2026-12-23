@@ -23,9 +23,9 @@ public final class RoutingTranscriptionProvider: ModelRetainingTranscriptionProv
         try await provider(for: request.modelID).transcribe(request)
     }
 
-    public func followRecording(at url: URL, modelID: String) async {
+    public func followRecording(at url: URL, modelID: String, vocabulary: [String]) async {
         let provider = provider(for: modelID) as? any RecordingFollowingProvider
-        await provider?.followRecording(at: url, modelID: modelID)
+        await provider?.followRecording(at: url, modelID: modelID, vocabulary: vocabulary)
     }
 
     public func warmUp(modelID: String, language: String) async {

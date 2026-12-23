@@ -1618,7 +1618,8 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         let settings = runtime.settingsStore.load()
         let runtime = runtime
         let insertionTargetApp = insertionTargetApp
-        let promptContext = PreferencesContentState.vocabularyPrompt(terms: runtime.dictionaryStore.terms())
+        let vocabulary = runtime.dictionaryStore.terms()
+        let promptContext = PreferencesContentState.vocabularyPrompt(terms: vocabulary)
         let targetBundleID = insertionTargetApp?.bundleIdentifier
 
         Task { [weak self] in
@@ -1639,6 +1640,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     modelID: settings.modelID,
                     language: settings.language,
                     promptContext: promptContext,
+                    vocabulary: vocabulary.map(\.value),
                     progressHandler: { [weak self] event in
                         self?.handleTranscriptionProgress(event, operationGeneration: operationGeneration)
                     }

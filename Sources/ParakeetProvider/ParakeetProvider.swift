@@ -1,4 +1,5 @@
 import Foundation
+import os
 import TranscriptionCore
 
 #if arch(arm64)
@@ -21,10 +22,13 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
                 TranscriptionProgressEvent(phase: .loadingModel, modelID: request.modelID, elapsedMS: 0)
             )
 
-            // Parakeet v3 does not consume Scrawl's promptContext vocabulary biasing. Whisper keeps
-            // that behavior when a whisper.cpp model is selected.
+            // Parakeet takes the words themselves; `promptContext` is for whisper.cpp models.
             let samples = try AudioConverter().resampleAudioFile(request.audioFileURL)
-            let text = try await session.transcribe(samples: samples, recordedAt: request.audioFileURL) {
+            let text = try await session.transcribe(
+                samples: samples,
+                recordedAt: request.audioFileURL,
+                vocabulary: request.vocabulary
+            ) {
                 request.progressHandler?(
                     TranscriptionProgressEvent(
                         phase: .transcribing,
@@ -46,10 +50,10 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
         #endif
     }
 
-    public func followRecording(at url: URL, modelID: String) async {
+    public func followRecording(at url: URL, modelID: String, vocabulary: [String]) async {
         #if arch(arm64)
             guard modelID == TranscriptionModelID.parakeetV3 else { return }
-            await session.followRecording(at: url)
+            await session.followRecording(at: url, vocabulary: vocabulary)
         #endif
     }
 
@@ -147,8 +151,20 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
     }
 
     private actor ParakeetModelSession {
-        private var asrManager: AsrManager?
-        private var loadTask: Task<AsrManager, Error>?
+        private struct Loaded {
+            let manager: AsrManager
+            let models: AsrModels
+        }
+
+        private struct Decoded {
+            let text: String
+            let tokens: [SpokenToken]
+        }
+
+        private static let log = Logger(subsystem: "com.jetemple.scrawl", category: "Dictionary")
+
+        private var loaded: Loaded?
+        private var loadTask: Task<Loaded, Error>?
         private var idleOffloadSeconds: TimeInterval?
         private var idleTask: Task<Void, Never>?
         private var activityGeneration: UInt64 = 0
@@ -160,11 +176,11 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             scheduleOffload()
         }
 
-        func followRecording(at url: URL) async {
+        func followRecording(at url: URL, vocabulary: [String]) async {
             _ = await follower?.stop()
             let follower = RecordingFollower(url: url) { [weak self] samples in
                 guard let self else { throw CancellationError() }
-                return try await SpokenToken.tokens(from: decode(samples))
+                return try await decode(samples, vocabulary: vocabulary).tokens
             }
             self.follower = follower
             await follower.start()
@@ -173,6 +189,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
         func transcribe(
             samples: [Float],
             recordedAt url: URL,
+            vocabulary: [String],
             didLoadModel: @Sendable () -> Void
         ) async throws -> String {
             var transcript: GrowingTranscript?
@@ -181,15 +198,19 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 transcript = await follower.stop()
             }
             guard let transcript, transcript.canFinish(sampleCount: samples.count) else {
-                return try await decode(samples, didLoadModel: didLoadModel).text
+                return try await decode(samples, vocabulary: vocabulary, didLoadModel: didLoadModel).text
             }
             let start = transcript.tailStart(sampleCount: samples.count)
-            let tail = try await decode(Array(samples[start...]), didLoadModel: didLoadModel)
-            return transcript.text(tail: SpokenToken.tokens(from: tail), sampleCount: samples.count)
+            let tail = try await decode(Array(samples[start...]), vocabulary: vocabulary, didLoadModel: didLoadModel)
+            return transcript.text(tail: tail.tokens, sampleCount: samples.count)
         }
 
-        private func decode(_ samples: [Float], didLoadModel: @Sendable () -> Void = {}) async throws -> ASRResult {
-            let manager = try await loadManager(progressHandler: nil)
+        private func decode(
+            _ samples: [Float],
+            vocabulary: [String],
+            didLoadModel: @Sendable () -> Void = {}
+        ) async throws -> Decoded {
+            let loaded = try await loadManager(progressHandler: nil)
             didLoadModel()
 
             inFlightTranscriptions += 1
@@ -198,6 +219,24 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 scheduleOffload()
             }
 
+            let result = try await Self.transcribe(samples, with: loaded.manager)
+            let tokens = SpokenToken.tokens(from: result)
+            let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: vocabulary)
+            guard !suspects.isEmpty else { return Decoded(text: result.text, tokens: tokens) }
+
+            // A separate manager over the same loaded models, so the normal decode never favors any words.
+            let listener = AsrManager(config: .default, models: loaded.models)
+            await listener.setCustomVocabulary(suspects.map { CustomVocabularyTerm(text: $0.term) })
+            guard let again = try? await Self.transcribe(samples, with: listener) else {
+                return Decoded(text: result.text, tokens: tokens)
+            }
+            let corrected = VocabularyCorrection.apply(suspects, heardIn: SpokenToken.tokens(from: again), to: tokens)
+            Self.log.notice("Dictionary words: suspects=\(suspects.count) corrected=\(corrected != tokens)")
+            guard corrected != tokens else { return Decoded(text: result.text, tokens: tokens) }
+            return Decoded(text: corrected.map(\.text).joined(), tokens: corrected)
+        }
+
+        private static func transcribe(_ samples: [Float], with manager: AsrManager) async throws -> ASRResult {
             let decoderLayers = await manager.decoderLayerCount
             var decoderState = TdtDecoderState.make(decoderLayers: decoderLayers)
             return try await manager.transcribe(samples, decoderState: &decoderState)
@@ -207,7 +246,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             idleOffloadSeconds = seconds
             if seconds == 0 {
                 shutdown()
-            } else if asrManager != nil {
+            } else if loaded != nil {
                 scheduleOffload()
             }
         }
@@ -222,7 +261,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             idleTask = nil
             loadTask?.cancel()
             loadTask = nil
-            asrManager = nil
+            loaded = nil
             activityGeneration &+= 1
         }
 
@@ -289,9 +328,9 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             return total
         }
 
-        private func loadManager(progressHandler: ModelPreparationProgressHandler?) async throws -> AsrManager {
-            if let asrManager {
-                return asrManager
+        private func loadManager(progressHandler: ModelPreparationProgressHandler?) async throws -> Loaded {
+            if let loaded {
+                return loaded
             }
             if let existingTask = loadTask {
                 return try await existingTask.value
@@ -306,7 +345,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 nil
             }
 
-            let task = Task<AsrManager, Error> {
+            let task = Task<Loaded, Error> {
                 let models = try await AsrModels.downloadAndLoad(
                     version: .v3,
                     progressHandler: fluidProgressHandler
@@ -314,18 +353,18 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 try Task.checkCancellation()
                 let manager = AsrManager(config: .default)
                 try await manager.loadModels(models)
-                return manager
+                return Loaded(manager: manager, models: models)
             }
             loadTask = task
 
             do {
-                let manager = try await task.value
+                let loaded = try await task.value
                 guard activityGeneration == generation, !Task.isCancelled else {
                     throw CancellationError()
                 }
                 loadTask = nil
-                asrManager = manager
-                return manager
+                self.loaded = loaded
+                return loaded
             } catch {
                 if activityGeneration == generation {
                     loadTask = nil
@@ -339,7 +378,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             let generation = activityGeneration
             idleTask?.cancel()
             idleTask = nil
-            guard let seconds = idleOffloadSeconds, seconds > 0, asrManager != nil else {
+            guard let seconds = idleOffloadSeconds, seconds > 0, loaded != nil else {
                 return
             }
 

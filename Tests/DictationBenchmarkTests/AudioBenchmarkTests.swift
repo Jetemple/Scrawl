@@ -18,6 +18,8 @@ import XCTest
 ///
 /// `SCRAWL_BENCH_REALTIME=1` writes each clip to disk at the speed it was spoken while the provider follows it, the
 /// way the app records. The transcription time is then only the wait after the last word.
+///
+/// `SCRAWL_BENCH_VOCABULARY=Codex,Anduril` passes those words to the model, as the dictionary does in the app.
 final class AudioBenchmarkTests: XCTestCase {
     private struct ClipResult: Codable {
         let seconds: Double
@@ -25,6 +27,10 @@ final class AudioBenchmarkTests: XCTestCase {
         let transcriptionMS: Double
         let text: String
     }
+
+    private let vocabulary = (ProcessInfo.processInfo.environment["SCRAWL_BENCH_VOCABULARY"] ?? "")
+        .split(separator: ",")
+        .map(String.init)
 
     func testTranscribeClips() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -70,7 +76,7 @@ final class AudioBenchmarkTests: XCTestCase {
         let bytes = try Data(contentsOf: clip)
         var written = min(4096, bytes.count)
         try bytes.prefix(written).write(to: copy)
-        await provider.followRecording(at: copy, modelID: TranscriptionModelID.parakeetV3)
+        await provider.followRecording(at: copy, modelID: TranscriptionModelID.parakeetV3, vocabulary: vocabulary)
         let file = try FileHandle(forWritingTo: copy)
         defer { try? file.close() }
         try file.seekToEnd()
@@ -89,7 +95,11 @@ final class AudioBenchmarkTests: XCTestCase {
         let startedAt = clock.now
         guard await (try? AudioCaptureService().analyzeCaptureFile(at: url)) != nil else { return nil }
         let analyzedAt = clock.now
-        let request = TranscriptionRequest(audioFileURL: url, modelID: TranscriptionModelID.parakeetV3)
+        let request = TranscriptionRequest(
+            audioFileURL: url,
+            modelID: TranscriptionModelID.parakeetV3,
+            vocabulary: vocabulary
+        )
         guard let result = try? await provider.transcribe(request) else { return nil }
         return ClipResult(
             seconds: Double(file.length) / file.fileFormat.sampleRate,

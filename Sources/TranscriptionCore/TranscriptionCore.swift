@@ -23,6 +23,8 @@ public struct TranscriptionRequest: Sendable {
     public var modelID: String
     public var language: String
     public var promptContext: String?
+    /// Names and jargon the provider should listen for.
+    public var vocabulary: [String]
     public var progressHandler: (@Sendable (TranscriptionProgressEvent) -> Void)?
 
     public init(
@@ -30,12 +32,14 @@ public struct TranscriptionRequest: Sendable {
         modelID: String,
         language: String = "en",
         promptContext: String? = nil,
+        vocabulary: [String] = [],
         progressHandler: (@Sendable (TranscriptionProgressEvent) -> Void)? = nil
     ) {
         self.audioFileURL = audioFileURL
         self.modelID = modelID
         self.language = language
         self.promptContext = promptContext
+        self.vocabulary = vocabulary
         self.progressHandler = progressHandler
     }
 }
@@ -105,7 +109,7 @@ public protocol TranscriptionProvider: Sendable {
 public protocol RecordingFollowingProvider: TranscriptionProvider {
     /// Transcribes the recording at `url` while it is being written. A later `transcribe` call for the
     /// same file picks up from there.
-    func followRecording(at url: URL, modelID: String) async
+    func followRecording(at url: URL, modelID: String, vocabulary: [String]) async
 }
 
 public protocol ModelRetainingTranscriptionProvider: TranscriptionProvider {
