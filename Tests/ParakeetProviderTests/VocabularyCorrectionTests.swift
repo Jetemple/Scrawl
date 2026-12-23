@@ -43,6 +43,25 @@ final class VocabularyCorrectionTests: XCTestCase {
         XCTAssertEqual(VocabularyCorrection.suspects(in: spoken("codecs"), vocabulary: []), [])
     }
 
+    @MainActor
+    func testAMadeUpWordThatSoundsLikeTheTermNeedsNoSecondDecode() {
+        let tokens = spoken("Is Andrel, ready?")
+        let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: vocabulary)
+        let certain = VocabularyCorrection.madeUp(suspects, in: tokens)
+        let corrected = VocabularyCorrection.apply(suspects, certain: certain, heardIn: [], to: tokens)
+        XCTAssertEqual(corrected.map(\.text).joined(), " Is Anduril, ready?")
+    }
+
+    @MainActor
+    func testRealWordsAndPhrasesStillNeedASecondDecode() {
+        for text in ["Ask codecs, to check it.", "Read the clause and rule on it."] {
+            let tokens = spoken(text)
+            let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: vocabulary)
+            XCTAssertEqual(suspects.count, 1, text)
+            XCTAssertEqual(VocabularyCorrection.madeUp(suspects, in: tokens), [], text)
+        }
+    }
+
     func testShortWordsAreNotListenedFor() {
         XCTAssertEqual(VocabularyCorrection.suspects(in: spoken("the key is here"), vocabulary: ["Kai", "日本"]), [])
     }

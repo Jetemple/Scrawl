@@ -261,14 +261,18 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: vocabulary)
             guard !suspects.isEmpty else { return Decoded(text: result.text, tokens: tokens) }
 
-            // A separate manager over the same loaded models, so the normal decode never favors any words.
-            let listener = AsrManager(config: .default, models: loaded.models)
-            await listener.setCustomVocabulary(suspects.map { CustomVocabularyTerm(text: $0.term) })
-            guard let again = try? await Self.transcribe(samples, with: listener) else {
-                return Decoded(text: result.text, tokens: tokens)
+            let certain = await VocabularyCorrection.madeUp(suspects, in: tokens)
+            var secondDecode: [SpokenToken] = []
+            if certain.count < suspects.count {
+                // A separate manager over the same loaded models, so the normal decode never favors any words.
+                let listener = AsrManager(config: .default, models: loaded.models)
+                await listener.setCustomVocabulary(suspects.map { CustomVocabularyTerm(text: $0.term) })
+                if let again = try? await Self.transcribe(samples, with: listener) {
+                    secondDecode = SpokenToken.tokens(from: again)
+                }
             }
-            let corrected = VocabularyCorrection.apply(suspects, heardIn: SpokenToken.tokens(from: again), to: tokens)
-            Self.log.notice("Dictionary words: suspects=\(suspects.count) corrected=\(corrected != tokens)")
+            let corrected = VocabularyCorrection.apply(suspects, certain: certain, heardIn: secondDecode, to: tokens)
+            Self.log.notice("Dictionary words: suspects=\(suspects.count) certain=\(certain.count) corrected=\(corrected != tokens)")
             guard corrected != tokens else { return Decoded(text: result.text, tokens: tokens) }
             return Decoded(text: corrected.map(\.text).joined(), tokens: corrected)
         }

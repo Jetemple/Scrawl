@@ -1,9 +1,10 @@
-import Foundation
+import AppKit
 
 /// Finds words that sound like a dictionary word but were written differently, such as "codecs" for "Codex".
 ///
 /// Parakeet can favor given words while it decodes, but that also changes the ordinary speech around them. So the
 /// normal transcript is kept, and a second decode that favors the dictionary words only settles the suspects.
+/// A suspect that is no real word, such as "Andrel" for "Anduril", needs no second decode.
 enum VocabularyCorrection {
     struct Suspect: Equatable {
         let term: String
@@ -53,11 +54,29 @@ enum VocabularyCorrection {
         return suspects
     }
 
-    /// Replaces the suspects that `secondDecode` heard as the dictionary word at the same moment.
-    static func apply(_ suspects: [Suspect], heardIn secondDecode: [SpokenToken], to tokens: [SpokenToken]) -> [SpokenToken] {
+    /// The suspects written as a single word that English does not have.
+    @MainActor
+    static func madeUp(_ suspects: [Suspect], in tokens: [SpokenToken]) -> [Suspect] {
+        suspects.filter { suspect in
+            let heard = words(in: Array(tokens[suspect.tokens]))
+            guard heard.count == 1, let word = heard.first?.text.trimmingCharacters(in: .alphanumerics.inverted) else { return false }
+            let misspelled = NSSpellChecker.shared.checkSpelling(
+                of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil
+            )
+            return misspelled.location != NSNotFound
+        }
+    }
+
+    /// Replaces the suspects in `certain`, and those that `secondDecode` heard as the dictionary word at the same moment.
+    static func apply(
+        _ suspects: [Suspect],
+        certain: [Suspect] = [],
+        heardIn secondDecode: [SpokenToken],
+        to tokens: [SpokenToken]
+    ) -> [SpokenToken] {
         let heard = words(in: secondDecode)
         var corrected = tokens
-        for suspect in suspects.reversed() where contains(suspect, in: heard) {
+        for suspect in suspects.reversed() where certain.contains(suspect) || contains(suspect, in: heard) {
             let original = tokens[suspect.tokens].map(\.text).joined()
             let punctuation = String(original.reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
             let word = SpokenToken(text: " " + suspect.term + punctuation, start: suspect.start)
