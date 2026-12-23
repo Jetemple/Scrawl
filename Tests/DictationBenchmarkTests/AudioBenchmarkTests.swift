@@ -83,7 +83,7 @@ final class AudioBenchmarkTests: XCTestCase {
         while written < bytes.count {
             try await Task.sleep(for: .milliseconds(300))
             let next = min(written + 9600, bytes.count)
-            try file.write(contentsOf: bytes[written ..< next])
+            try file.write(contentsOf: bytes[written..<next])
             written = next
         }
     }

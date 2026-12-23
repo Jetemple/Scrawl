@@ -39,7 +39,7 @@ final class GrowingTranscriptTests: XCTestCase {
     }
 
     func testWaitsForAPauseUntilTheWindowFillsUp() {
-        let steady = (0 ..< 40).map { (" w\($0)", Double($0) * 0.3) }
+        let steady = (0..<40).map { (" w\($0)", Double($0) * 0.3) }
         var early = GrowingTranscript()
         early.settle(tail: tokens(steady.filter { $0.1 < 9.5 }), sampleCount: samples(9.5))
         XCTAssertEqual(early.cut, 0)

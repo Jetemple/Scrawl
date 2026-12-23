@@ -23,7 +23,7 @@ final class RecordingFollowerTests: XCTestCase {
         let available = try reader.sampleCount()
         XCTAssertGreaterThan(available, 16000)
         XCTAssertLessThanOrEqual(available, expected.count)
-        XCTAssertEqual(try reader.samples(in: 8000 ..< available), Array(expected[8000 ..< available]))
+        XCTAssertEqual(try reader.samples(in: 8000..<available), Array(expected[8000..<available]))
         withExtendedLifetime(writer) {}
     }
 
@@ -65,7 +65,9 @@ final class RecordingFollowerTests: XCTestCase {
         for deletesFile in [false, true] {
             let follower = RecordingFollower(url: url, pollInterval: .milliseconds(5), maximumIdlePolls: 5) { _ in [] }
             await follower.start()
-            if deletesFile { try FileManager.default.removeItem(at: url) }
+            if deletesFile {
+                try FileManager.default.removeItem(at: url)
+            }
             try await Task.sleep(for: .milliseconds(200))
             let isFollowing = await follower.isFollowing
             XCTAssertFalse(isFollowing)

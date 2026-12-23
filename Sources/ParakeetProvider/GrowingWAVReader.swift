@@ -31,7 +31,7 @@ struct GrowingWAVReader {
         try handle.seek(toOffset: dataOffset + UInt64(range.lowerBound * Self.bytesPerSample))
         let bytes = try handle.read(upToCount: range.count * Self.bytesPerSample) ?? Data()
         return bytes.withUnsafeBytes { buffer in
-            (0 ..< buffer.count / Self.bytesPerSample).map { index in
+            (0..<buffer.count / Self.bytesPerSample).map { index in
                 let sample = buffer.loadUnaligned(fromByteOffset: index * Self.bytesPerSample, as: Int16.self)
                 return Float(Int16(littleEndian: sample)) / 32768
             }
@@ -40,10 +40,10 @@ struct GrowingWAVReader {
 
     private static func dataOffset(in header: [UInt8]) -> UInt64? {
         func text(at offset: Int) -> String {
-            String(decoding: header[offset ..< offset + 4], as: UTF8.self)
+            String(decoding: header[offset..<offset + 4], as: UTF8.self)
         }
         func number(at offset: Int, bytes: Int) -> Int {
-            header[offset ..< offset + bytes].reversed().reduce(0) { $0 << 8 | Int($1) }
+            header[offset..<offset + bytes].reversed().reduce(0) { $0 << 8 | Int($1) }
         }
 
         guard header.count >= 12, text(at: 0) == "RIFF", text(at: 8) == "WAVE" else { return nil }

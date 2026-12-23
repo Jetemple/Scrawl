@@ -68,7 +68,7 @@ final class VocabularyCorrectionTests: XCTestCase {
             let start = Double(index) * 0.25
             return [
                 SpokenToken(text: " " + word.prefix(2), start: start),
-                SpokenToken(text: String(word.dropFirst(2)), start: start + 0.1)
+                SpokenToken(text: String(word.dropFirst(2)), start: start + 0.1),
             ].filter { !$0.text.isEmpty }
         }
     }

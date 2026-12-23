@@ -35,14 +35,14 @@ enum VocabularyCorrection {
         var index = 0
         while index < words.count {
             var next = index + 1
-            for end in next ..< min(index + longest, words.count) + 1 {
-                let phrase = words[index ..< end].map(\.text).joined()
+            for end in next..<min(index + longest, words.count) + 1 {
+                let phrase = words[index..<end].map(\.text).joined()
                 if known.contains(plain(phrase)) {
                     next = end
                     break
                 }
                 if let term = termsByKey[soundKey(phrase)], end - index <= wordCount(term) + 1 {
-                    let range = words[index].tokens.lowerBound ..< words[end - 1].tokens.upperBound
+                    let range = words[index].tokens.lowerBound..<words[end - 1].tokens.upperBound
                     suspects.append(Suspect(term: term, start: words[index].start, tokens: range))
                     next = end
                     break
@@ -68,10 +68,10 @@ enum VocabularyCorrection {
 
     /// Roughly how a phrase sounds: its consonants, plus a mark when it begins with a vowel.
     static func soundKey(_ phrase: String) -> String {
-        var letters = plain(phrase).filter { ("a" ... "z").contains($0) }
+        var letters = plain(phrase).filter { ("a"..."z").contains($0) }
         let sounds = [
             ("tch", "C"), ("ch", "C"), ("ck", "k"), ("ph", "f"), ("sh", "S"), ("th", "T"), ("dg", "j"), ("x", "ks"),
-            ("ce", "se"), ("ci", "si"), ("cy", "sy"), ("c", "k"), ("q", "k"), ("z", "s")
+            ("ce", "se"), ("ci", "si"), ("cy", "sy"), ("c", "k"), ("q", "k"), ("z", "s"),
         ]
         for (spelling, sound) in sounds {
             letters = letters.replacingOccurrences(of: spelling, with: sound)
@@ -88,14 +88,14 @@ enum VocabularyCorrection {
         return words.indices.contains { index in
             index + length <= words.count
                 && abs(words[index].start - suspect.start) <= toleranceSeconds
-                && plain(words[index ..< index + length].map(\.text).joined()) == plain(suspect.term)
+                && plain(words[index..<index + length].map(\.text).joined()) == plain(suspect.term)
         }
     }
 
     private static func words(in tokens: [SpokenToken]) -> [Word] {
         let starts = tokens.indices.filter { $0 == 0 || (tokens[$0].beginsWord && !tokens[$0].isPunctuation) }
         return starts.enumerated().map { position, start in
-            let range = start ..< (position + 1 < starts.count ? starts[position + 1] : tokens.count)
+            let range = start..<(position + 1 < starts.count ? starts[position + 1] : tokens.count)
             return Word(text: tokens[range].map(\.text).joined(), start: tokens[start].start, tokens: range)
         }
     }

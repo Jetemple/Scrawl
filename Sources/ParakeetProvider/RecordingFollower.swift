@@ -72,7 +72,7 @@ actor RecordingFollower {
     }
 
     private func runPass(reader: GrowingWAVReader, sampleCount: Int) async throws {
-        let samples = try reader.samples(in: transcript.tailStart(sampleCount: sampleCount) ..< sampleCount)
+        let samples = try reader.samples(in: transcript.tailStart(sampleCount: sampleCount)..<sampleCount)
         let tail = try await decode(samples)
         transcript.settle(tail: tail, sampleCount: sampleCount)
         passes += 1
