@@ -63,13 +63,19 @@ extension StatusBarAppDelegate {
         try? await Task.sleep(nanoseconds: 180_000_000)
     }
 
-    /// Logs how long the user waited, without any of the transcript.
+    /// Logs how long the user waited and what kept the microphone open, without any of the transcript.
     func logStopTiming() {
         guard let stopRequestedAt, let micClosedAt else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let total = Int((now - stopRequestedAt) * 1000)
         let micOpen = Int((micClosedAt - stopRequestedAt) * 1000)
         Self.timingLog.notice("Stop to paste: total=\(total)ms micOpen=\(micOpen)ms")
+        if let sound = trailingSpeech.soundAfterStop {
+            let last = sound.lastSound.map { "\(Int($0 * 1000))ms" } ?? "none"
+            Self.timingLog.notice(
+                "After the stop: lastSound=\(last, privacy: .public) loudest=\(sound.loudestDecibels)dB quietBelow=\(sound.quietDecibels)dB"
+            )
+        }
     }
 }
 

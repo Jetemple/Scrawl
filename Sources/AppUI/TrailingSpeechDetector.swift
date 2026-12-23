@@ -29,6 +29,29 @@ struct TrailingSpeechDetector {
         readings.last?.time
     }
 
+    /// What was heard after the stop, for the timing log. nil when the background was never known.
+    var soundAfterStop: SoundAfterStop? {
+        guard let stop else { return nil }
+        let after = readings.filter { $0.time > stop.time }
+        return SoundAfterStop(
+            quietDecibels: Self.decibels(stop.quietAmplitude),
+            loudestDecibels: Self.decibels(after.map(\.amplitude).max() ?? 0),
+            lastSound: after.last { $0.amplitude >= stop.quietAmplitude }.map { $0.time - stop.time }
+        )
+    }
+
+    struct SoundAfterStop: Equatable {
+        /// Anything at least this loud keeps the microphone open.
+        let quietDecibels: Int
+        let loudestDecibels: Int
+        /// How long after the stop the last such sound was, or nil if there was none.
+        let lastSound: TimeInterval?
+    }
+
+    private static func decibels(_ amplitude: Double) -> Int {
+        Int((20 * log10(max(amplitude, 0.000001))).rounded())
+    }
+
     mutating func add(decibels: Float, at time: TimeInterval) {
         readings.append((time, pow(10, Double(decibels) / 20)))
     }

@@ -100,6 +100,24 @@ final class TrailingSpeechDetectorTests: XCTestCase {
         XCTAssertTrue(try detector.hasGoneQuiet(at: XCTUnwrap(detector.heardUntil)))
     }
 
+    func testReportsTheSoundThatKeptTheMicrophoneOpen() throws {
+        var detector = TrailingSpeechDetector()
+        for index in 1...100 {
+            detector.add(decibels: Self.room, at: Double(index) * 0.02)
+        }
+        XCTAssertNil(detector.soundAfterStop)
+        detector.stopRequested(at: 2)
+        detector.add(decibels: Self.room, at: 2.02)
+        XCTAssertNil(try XCTUnwrap(detector.soundAfterStop).lastSound)
+        detector.add(decibels: -40, at: 2.04)
+        detector.add(decibels: Self.room, at: 2.06)
+
+        let sound = try XCTUnwrap(detector.soundAfterStop)
+        XCTAssertEqual(sound.quietDecibels, -50)
+        XCTAssertEqual(sound.loudestDecibels, -40)
+        XCTAssertEqual(try XCTUnwrap(sound.lastSound), 0.04, accuracy: 0.001)
+    }
+
     func testNeverQuietBeforeAStopIsRequested() {
         var detector = TrailingSpeechDetector()
         for index in 0..<50 {

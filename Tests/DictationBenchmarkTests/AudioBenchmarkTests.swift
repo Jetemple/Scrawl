@@ -103,7 +103,9 @@ final class AudioBenchmarkTests: XCTestCase {
         let pieceBytes = 640
         let pieceSeconds = 0.02
         let pieces = stride(from: 0, to: audio.count, by: pieceBytes).map { audio[$0..<min($0 + pieceBytes, audio.count)] }
-        let stop = max(0, pieces.count - 15)
+        // Live audio reaches the app about 60 ms late, so the 300 ms after a stop bring in 240 ms of it.
+        let latePieces = 3
+        let stop = max(latePieces, pieces.count - 15 + latePieces)
         var detector = TrailingSpeechDetector()
         var writer = try WAVFileWriter(url: copy, sampleRate: 16000, channels: 1)
         func record(_ index: Int) throws {
@@ -111,7 +113,7 @@ final class AudioBenchmarkTests: XCTestCase {
             detector.add(decibels: MicrophoneRecorder.decibels(of: Data(pieces[index])), at: Double(index + 1) * pieceSeconds)
         }
 
-        for index in 0..<stop {
+        for index in 0..<stop - latePieces {
             try record(index)
         }
         await provider.followRecording(at: copy, modelID: TranscriptionModelID.parakeetV3, vocabulary: vocabulary)
@@ -119,8 +121,9 @@ final class AudioBenchmarkTests: XCTestCase {
         let clock = ContinuousClock()
         let stoppedAt = clock.now
         await provider.recordingIsEnding(at: copy)
-        for index in stop..<pieces.count {
-            try await Task.sleep(until: stoppedAt + .milliseconds(20 * (index - stop + 1)), tolerance: .milliseconds(1), clock: clock)
+        for index in stop - latePieces..<pieces.count {
+            let arrival = stoppedAt + .milliseconds(20 * (index - stop + latePieces + 1))
+            try await Task.sleep(until: arrival, tolerance: .milliseconds(1), clock: clock)
             try record(index)
             if detector.hasGoneQuiet(at: Double(index + 1) * pieceSeconds) {
                 break

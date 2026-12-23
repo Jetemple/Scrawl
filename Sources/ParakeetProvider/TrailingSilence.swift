@@ -3,6 +3,9 @@ enum TrailingSilence {
     /// Silence added after audio that stops at the last word. The model needs some to finish that word.
     static let paddingSamples = 4800
 
+    /// 60 ms. How long a sound must be over before it is worth transcribing up to there.
+    static let pauseSamples = 960
+
     private static let frameSamples = 320
     /// Half a second. With less than this the background noise is unknown, and nothing counts as silent.
     private static let minimumBackgroundFrames = 25
@@ -11,11 +14,19 @@ enum TrailingSilence {
     private static let loudestSilence: Float = 0.0075
 
     static func isSilent(_ recording: [Float], from start: Int) -> Bool {
-        guard start <= recording.count else { return false }
-        let before = levels(recording[..<start]).sorted()
-        guard before.count >= minimumBackgroundFrames else { return false }
-        let limit = min(before[before.count / 10] * speechToBackgroundRatio, loudestSilence)
-        return levels(recording[start...]).allSatisfy { $0 < limit }
+        guard start <= recording.count, let limit = limit(after: recording[..<start]) else { return false }
+        return isSilent(recording[start...], below: limit)
+    }
+
+    static func isSilent(_ samples: ArraySlice<Float>, below limit: Float) -> Bool {
+        levels(samples).allSatisfy { $0 < limit }
+    }
+
+    /// The level that is no longer silence in the room `recording` was made in, or nil if it is too short to tell.
+    static func limit(after recording: ArraySlice<Float>) -> Float? {
+        let levels = levels(recording).sorted()
+        guard levels.count >= minimumBackgroundFrames else { return nil }
+        return min(levels[levels.count / 10] * speechToBackgroundRatio, loudestSilence)
     }
 
     /// The loudness of every 20 ms.

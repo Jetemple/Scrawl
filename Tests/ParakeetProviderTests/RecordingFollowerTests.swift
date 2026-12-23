@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 @testable import ParakeetProvider
 import XCTest
 
@@ -106,6 +107,42 @@ final class RecordingFollowerTests: XCTestCase {
         let more = recording(seconds: 2) + [Float](repeating: 0.05, count: 3200)
         let text = await follower.textIfOnlySilenceFollowed(in: more)
         XCTAssertNil(text)
+    }
+
+    func testAWordFinishedAfterTheStopIsTranscribedAgainBeforeTheRecordingEnds() async throws {
+        let writer = try openWriter()
+        try write(recording(seconds: 2), with: writer)
+        let follower = RecordingFollower(url: url) { samples in
+            [SpokenToken(text: samples.count > 33600 + TrailingSilence.paddingSamples ? " Ship it." : " Ship", start: 0.1)]
+        }
+        await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(50))
+        let ending = [Float](repeating: 0.05, count: 1600) + [Float](repeating: 0, count: 1600)
+        try write(ending, with: writer)
+        try await Task.sleep(for: .milliseconds(100))
+
+        let finished = recording(seconds: 2) + ending + [Float](repeating: 0, count: 1600)
+        let text = await follower.textIfOnlySilenceFollowed(in: finished)
+        XCTAssertEqual(text, "Ship it.")
+    }
+
+    func testAWordStillBeingSaidIsNotTranscribedUntilItEnds() async throws {
+        let decodes = OSAllocatedUnfairLock(initialState: 0)
+        let writer = try openWriter()
+        try write(recording(seconds: 2), with: writer)
+        let follower = RecordingFollower(url: url) { _ in
+            decodes.withLock { $0 += 1 }
+            return [SpokenToken(text: " Ship", start: 0.1)]
+        }
+        await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(50))
+        try write([Float](repeating: 0.05, count: 3200), with: writer)
+        try await Task.sleep(for: .milliseconds(100))
+
+        let finished = recording(seconds: 2) + [Float](repeating: 0.05, count: 3200)
+        let text = await follower.textIfOnlySilenceFollowed(in: finished)
+        XCTAssertNil(text)
+        XCTAssertEqual(decodes.withLock { $0 }, 1)
     }
 
     func testAFailedOrEmptyTranscriptAtTheStopIsNotUsed() async throws {
