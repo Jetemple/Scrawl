@@ -10,7 +10,7 @@ import XCTest
 final class ParakeetProviderTests: XCTestCase {
     #if arch(arm64)
         func testDownloadProgressMapperTreatsZeroTotalDownloadAsIndeterminatePreparing() {
-            let cachedPlaceholder = DownloadUtils.DownloadProgress(
+            let cachedPlaceholder = DownloadProgress(
                 fractionCompleted: 0.5,
                 phase: .downloading(completedFiles: 0, totalFiles: 0)
             )
@@ -20,7 +20,7 @@ final class ParakeetProviderTests: XCTestCase {
         }
 
         func testDownloadProgressMapperUsesFluidByteFractionNotFileCount() {
-            let progress = DownloadUtils.DownloadProgress(
+            let progress = DownloadProgress(
                 fractionCompleted: 0.485, // FluidAudio byte fraction; download half tops out at 0.5
                 phase: .downloading(completedFiles: 1, totalFiles: 23)
             )
@@ -33,7 +33,7 @@ final class ParakeetProviderTests: XCTestCase {
         }
 
         func testDownloadProgressMapperClampsByteFractionAtDownloadCompletion() {
-            let progress = DownloadUtils.DownloadProgress(
+            let progress = DownloadProgress(
                 fractionCompleted: 0.75,
                 phase: .downloading(completedFiles: 23, totalFiles: 23)
             )
@@ -44,7 +44,7 @@ final class ParakeetProviderTests: XCTestCase {
         }
 
         func testDownloadProgressMapperTreatsCompileAsOptimizing() {
-            let compile = DownloadUtils.DownloadProgress(
+            let compile = DownloadProgress(
                 fractionCompleted: 0.75,
                 phase: .compiling(modelName: "Encoder.mlmodelc")
             )
