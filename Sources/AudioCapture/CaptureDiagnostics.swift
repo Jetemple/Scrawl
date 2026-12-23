@@ -8,7 +8,7 @@ import OSLog
 ///
 /// It sits at the recorder boundary rather than in the app so it can compare three numbers
 /// that only `AudioCaptureService` holds together — how long the microphone was open in wall
-/// clock, how much audio `AVAudioRecorder` says it captured, and how much audio the finished
+/// clock, how much audio the recorder says it captured, and how much audio the finished
 /// file actually contains — and it keeps a copy of the WAV, because the finalize path deletes
 /// the working file as soon as transcription ends and there is otherwise nothing left to
 /// replay. Match a line to its transcript through the transcript history's timestamps.
@@ -28,9 +28,9 @@ public enum CaptureDiagnostics {
     }
 
     /// Copy the finished recording aside and log the microphone's open time against the audio
-    /// that came back. `recorderSeconds` is `AVAudioRecorder.currentTime` read just before the
-    /// stop: a gap between it and `wallSeconds` means the recorder stopped capturing early,
-    /// while a gap between it and the file means the last buffers never reached disk.
+    /// that came back. `recorderSeconds` is how much audio the microphone delivered: a gap between
+    /// it and `wallSeconds` means the recorder stopped capturing early, while a gap between it and
+    /// the file means the last buffers never reached disk.
     @discardableResult
     public static func recordCapture(
         audioURL: URL,

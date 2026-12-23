@@ -17,12 +17,17 @@ struct TrailingSpeechDetector {
     /// Same level `AudioCaptureService` counts as active audio; anything above it is never quiet.
     private static let loudestQuietAmplitude = 0.0075
     /// About half a second of readings.
-    private static let minimumBackgroundReadings = 12
+    private static let minimumBackgroundReadings = 24
     /// Fewer than this in the quiet period means readings were missed, which proves nothing.
     private static let minimumQuietReadings = 4
 
     private var readings: [(time: TimeInterval, amplitude: Double)] = []
     private var stop: (time: TimeInterval, quietAmplitude: Double)?
+
+    /// The end of the last reading. Audio arrives a little late, so this trails the clock.
+    var heardUntil: TimeInterval? {
+        readings.last?.time
+    }
 
     mutating func add(decibels: Float, at time: TimeInterval) {
         readings.append((time, pow(10, Double(decibels) / 20)))

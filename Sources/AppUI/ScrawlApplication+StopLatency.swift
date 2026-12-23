@@ -12,10 +12,10 @@ extension StatusBarAppDelegate {
     func startTrailingSpeechDetection() {
         trailingSpeech = TrailingSpeechDetector()
         micLevelTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
             self?.readMicLevel()
         }
-        timer.tolerance = 0.008
+        timer.tolerance = 0.005
         RunLoop.main.add(timer, forMode: .common)
         micLevelTimer = timer
     }
@@ -25,11 +25,23 @@ extension StatusBarAppDelegate {
         micLevelTimer = nil
     }
 
+    /// Starts the wait for a last word after a hotkey stop.
+    func beginGraceWindow(stopRequestedAt: TimeInterval) {
+        readMicLevel()
+        trailingSpeech.stopRequested(at: stopRequestedAt)
+        if let heardUntil = trailingSpeech.heardUntil {
+            let delay = Int((stopRequestedAt - heardUntil) * 1000)
+            Self.timingLog.notice("Microphone audio arrives \(delay)ms late")
+        }
+        transcribeBeforeMicrophoneCloses()
+    }
+
     private func readMicLevel() {
-        guard let level = runtime.audioCaptureService.currentAveragePower() else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        trailingSpeech.add(decibels: level, at: now)
-        if let finalize = pendingGraceFinalize, trailingSpeech.hasGoneQuiet(at: now) {
+        for reading in runtime.audioCaptureService.takeLevelReadings() {
+            trailingSpeech.add(decibels: reading.decibels, at: reading.endTime)
+        }
+        // Judged up to the audio heard so far, so audio that arrives late only keeps the microphone open longer.
+        if let finalize = pendingGraceFinalize, let heardUntil = trailingSpeech.heardUntil, trailingSpeech.hasGoneQuiet(at: heardUntil) {
             finalize.perform()
             // The same item is still scheduled for the end of the grace window.
             finalize.cancel()
@@ -74,5 +86,16 @@ extension StatusBarAppDelegate {
         }
         let vocabulary = runtime.dictionaryStore.terms().map(\.value)
         Task { await provider.followRecording(at: url, modelID: modelID, vocabulary: vocabulary) }
+    }
+
+    /// Starts on the transcript while the microphone is still open for a last word.
+    private func transcribeBeforeMicrophoneCloses() {
+        guard
+            let provider = runtime.whisperProvider as? any RecordingFollowingProvider,
+            let url = runtime.audioCaptureService.captureFileURL
+        else {
+            return
+        }
+        Task { await provider.recordingIsEnding(at: url) }
     }
 }

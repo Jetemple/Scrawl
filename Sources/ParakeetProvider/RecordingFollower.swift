@@ -15,6 +15,9 @@ actor RecordingFollower {
     private var passes = 0
     private var task: Task<Void, Never>?
     private(set) var isFollowing = false
+    private var headStart: Task<String, Error>?
+    /// How much of the recording the head start covers.
+    private var headStartSampleCount: Int?
 
     init(
         url: URL,
@@ -37,12 +40,51 @@ actor RecordingFollower {
     /// Ends the background passes and returns what they settled. Waits for a pass that is already
     /// running, so it never competes with the final decode.
     func stop() async -> GrowingTranscript {
+        headStart?.cancel()
+        _ = await headStart?.result
         task?.cancel()
         await task?.value
         Self.logger.notice(
             "Transcribed ahead: passes=\(self.passes, privacy: .public) settled=\(self.transcript.cut, privacy: .public)s"
         )
         return transcript
+    }
+
+    /// Transcribes everything recorded so far as if the recording ended here.
+    func recordingIsEnding() {
+        guard headStart == nil else { return }
+        task?.cancel()
+        headStart = Task { try await transcribeToHere() }
+    }
+
+    /// The transcript made by `recordingIsEnding()`, or nil if `recording` has more than silence after
+    /// that point or the transcript failed. `recording` is the finished recording.
+    func textIfOnlySilenceFollowed(in recording: [Float]) async -> String? {
+        guard
+            let headStart,
+            let headStartSampleCount,
+            TrailingSilence.isSilent(recording, from: headStartSampleCount),
+            let text = try? await headStart.value,
+            !text.isEmpty
+        else {
+            return nil
+        }
+        Self.logger.notice("Used the transcript started at the stop")
+        return text
+    }
+
+    private func transcribeToHere() async throws -> String {
+        await task?.value
+        guard let reader = GrowingWAVReader(url: url) else { throw CocoaError(.fileReadCorruptFile) }
+        let recorded = try reader.sampleCount()
+        headStartSampleCount = recorded
+
+        let sampleCount = recorded + TrailingSilence.paddingSamples
+        let canFinish = transcript.canFinish(sampleCount: sampleCount)
+        let start = canFinish ? transcript.tailStart(sampleCount: sampleCount) : 0
+        let silence = [Float](repeating: 0, count: TrailingSilence.paddingSamples)
+        let tail = try await decode(reader.samples(in: start..<recorded) + silence)
+        return (canFinish ? transcript : GrowingTranscript()).text(tail: tail, sampleCount: sampleCount)
     }
 
     /// Runs until it is stopped, the file is deleted, or the recording stops growing.

@@ -47,6 +47,18 @@ final class RoutingTranscriptionProviderTests: XCTestCase {
         XCTAssertEqual(parakeet.followedVocabulary, ["Codex"])
     }
 
+    func testParakeetIsToldWhenARecordingIsEnding() async {
+        let parakeet = SpyModelRetainingProvider(resultText: "parakeet")
+        let router = RoutingTranscriptionProvider(
+            whisperProvider: SpyModelRetainingProvider(resultText: "whisper"),
+            parakeetProvider: parakeet
+        )
+        let url = URL(filePath: "/tmp/recording.wav")
+
+        await router.recordingIsEnding(at: url)
+        XCTAssertEqual(parakeet.endingURLs, [url])
+    }
+
     func testParakeetModelIDFallsBackToWhisperWhenParakeetProviderIsUnavailable() async throws {
         let whisper = SpyModelRetainingProvider(resultText: "whisper")
         let router = RoutingTranscriptionProvider(
@@ -139,6 +151,7 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
     private var _idleOffloadSeconds: TimeInterval?
     private var _followedURLs: [URL] = []
     private var _followedVocabulary: [String] = []
+    private var _endingURLs: [URL] = []
     private var _shutdownCount = 0
     var preparationProgress: ModelPreparationProgress?
 
@@ -170,6 +183,10 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
         lock.withLock { _followedVocabulary }
     }
 
+    var endingURLs: [URL] {
+        lock.withLock { _endingURLs }
+    }
+
     var shutdownCount: Int {
         lock.withLock { _shutdownCount }
     }
@@ -185,6 +202,12 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
         lock.withLock {
             _followedURLs.append(url)
             _followedVocabulary = vocabulary
+        }
+    }
+
+    func recordingIsEnding(at url: URL) async {
+        lock.withLock {
+            _endingURLs.append(url)
         }
     }
 

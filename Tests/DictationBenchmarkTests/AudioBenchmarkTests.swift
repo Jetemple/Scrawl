@@ -1,4 +1,5 @@
-import AudioCapture
+@testable import AppUI
+@testable import AudioCapture
 import AVFoundation
 import ParakeetProvider
 import TranscriptionCore
@@ -19,6 +20,9 @@ import XCTest
 /// `SCRAWL_BENCH_REALTIME=1` writes each clip to disk at the speed it was spoken while the provider follows it, the
 /// way the app records. The transcription time is then only the wait after the last word.
 ///
+/// `SCRAWL_BENCH_STOP=1` replays a hotkey stop 300 ms before the end of each clip: the rest arrives at the speed it
+/// was spoken, the microphone closes when the app would close it, and the time from the stop to the text is measured.
+///
 /// `SCRAWL_BENCH_VOCABULARY=Codex,Anduril` passes those words to the model, as the dictionary does in the app.
 final class AudioBenchmarkTests: XCTestCase {
     private struct ClipResult: Codable {
@@ -26,6 +30,8 @@ final class AudioBenchmarkTests: XCTestCase {
         let analysisMS: Double
         let transcriptionMS: Double
         let text: String
+        var micOpenMS: Double?
+        var stopToTextMS: Double?
     }
 
     private let vocabulary = (ProcessInfo.processInfo.environment["SCRAWL_BENCH_VOCABULARY"] ?? "")
@@ -57,6 +63,10 @@ final class AudioBenchmarkTests: XCTestCase {
         for clip in clips {
             let copy = workFolder.appending(path: clip.lastPathComponent)
             try await Task.sleep(for: .seconds(idleSeconds))
+            if environment["SCRAWL_BENCH_STOP"] == "1" {
+                results[clip.lastPathComponent] = try await replayStop(of: clip, to: copy, with: provider)
+                continue
+            }
             if environment["SCRAWL_BENCH_REALTIME"] == "1" {
                 try await record(clip, to: copy, followedBy: provider)
             } else {
@@ -88,6 +98,42 @@ final class AudioBenchmarkTests: XCTestCase {
         }
     }
 
+    private func replayStop(of clip: URL, to copy: URL, with provider: ParakeetTranscriptionProvider) async throws -> ClipResult? {
+        let audio = try AudioLevelAnalyzer.samples(fromFileURL: clip).withUnsafeBytes { Data($0) }
+        let pieceBytes = 640
+        let pieceSeconds = 0.02
+        let pieces = stride(from: 0, to: audio.count, by: pieceBytes).map { audio[$0..<min($0 + pieceBytes, audio.count)] }
+        let stop = max(0, pieces.count - 15)
+        var detector = TrailingSpeechDetector()
+        var writer = try WAVFileWriter(url: copy, sampleRate: 16000, channels: 1)
+        func record(_ index: Int) throws {
+            try writer.append(pieces[index])
+            detector.add(decibels: MicrophoneRecorder.decibels(of: Data(pieces[index])), at: Double(index + 1) * pieceSeconds)
+        }
+
+        for index in 0..<stop {
+            try record(index)
+        }
+        await provider.followRecording(at: copy, modelID: TranscriptionModelID.parakeetV3, vocabulary: vocabulary)
+        detector.stopRequested(at: Double(stop) * pieceSeconds)
+        let clock = ContinuousClock()
+        let stoppedAt = clock.now
+        await provider.recordingIsEnding(at: copy)
+        for index in stop..<pieces.count {
+            try await Task.sleep(until: stoppedAt + .milliseconds(20 * (index - stop + 1)), tolerance: .milliseconds(1), clock: clock)
+            try record(index)
+            if detector.hasGoneQuiet(at: Double(index + 1) * pieceSeconds) {
+                break
+            }
+        }
+        try writer.finish()
+        let closedAt = clock.now
+        var result = await measure(copy, with: provider)
+        result?.micOpenMS = stoppedAt.duration(to: closedAt) / .milliseconds(1)
+        result?.stopToTextMS = stoppedAt.duration(to: clock.now) / .milliseconds(1)
+        return result
+    }
+
     /// Nil when the app would not have typed anything for this clip.
     private func measure(_ url: URL, with provider: ParakeetTranscriptionProvider) async -> ClipResult? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
@@ -116,6 +162,10 @@ final class AudioBenchmarkTests: XCTestCase {
             let analysis = median(group.map(\.analysisMS))
             let transcription = median(group.map(\.transcriptionMS))
             print(String(format: "%@: %d clips, analysis %.1f ms, transcription %.1f ms", label, group.count, analysis, transcription))
+            let waits = group.compactMap(\.stopToTextMS)
+            if !waits.isEmpty {
+                print(String(format: "  stop to text %.1f ms, microphone open %.1f ms", median(waits), median(group.compactMap(\.micOpenMS))))
+            }
         }
     }
 

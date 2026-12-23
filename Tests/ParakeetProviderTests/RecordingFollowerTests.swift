@@ -74,6 +74,88 @@ final class RecordingFollowerTests: XCTestCase {
         }
     }
 
+    // MARK: - Starting at the stop
+
+    /// One second of speech with pauses at the start of a recording, then room noise.
+    private func recording(seconds: Double) -> [Float] {
+        (0..<Int(seconds * 16000)).map { $0 < 16000 && $0 / 1600 % 2 == 0 ? 0.05 : 0.001 }
+    }
+
+    func testTheTranscriptStartedAtTheStopIsUsedWhenOnlySilenceFollows() async throws {
+        let recorded = recording(seconds: 2)
+        try write(recorded, with: openWriter())
+        let follower = RecordingFollower(url: url) { samples in
+            XCTAssertEqual(samples.count, 32000 + TrailingSilence.paddingSamples)
+            XCTAssertTrue(samples.suffix(TrailingSilence.paddingSamples).allSatisfy { $0 == 0 })
+            return [SpokenToken(text: " Ship", start: 0.1), SpokenToken(text: " it.", start: 0.5)]
+        }
+        await follower.start()
+        await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(50))
+
+        let text = await follower.textIfOnlySilenceFollowed(in: recording(seconds: 2.3))
+        XCTAssertEqual(text, "Ship it.")
+    }
+
+    func testTheTranscriptStartedAtTheStopIsDroppedWhenMoreWasSaid() async throws {
+        try write(recording(seconds: 2), with: openWriter())
+        let follower = RecordingFollower(url: url) { _ in [SpokenToken(text: " Ship", start: 0.1)] }
+        await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(50))
+
+        let more = recording(seconds: 2) + [Float](repeating: 0.05, count: 3200)
+        let text = await follower.textIfOnlySilenceFollowed(in: more)
+        XCTAssertNil(text)
+    }
+
+    func testAFailedOrEmptyTranscriptAtTheStopIsNotUsed() async throws {
+        try write(recording(seconds: 2), with: openWriter())
+        for fails in [true, false] {
+            let follower = RecordingFollower(url: url) { _ in
+                if fails {
+                    throw CocoaError(.featureUnsupported)
+                }
+                return []
+            }
+            await follower.recordingIsEnding()
+            try await Task.sleep(for: .milliseconds(50))
+            let text = await follower.textIfOnlySilenceFollowed(in: recording(seconds: 2.3))
+            XCTAssertNil(text)
+        }
+    }
+
+    func testWithoutAStopThereIsNoTranscriptToUse() async throws {
+        try write(recording(seconds: 2), with: openWriter())
+        let follower = RecordingFollower(url: url) { _ in [SpokenToken(text: " Ship", start: 0.1)] }
+        await follower.start()
+        let text = await follower.textIfOnlySilenceFollowed(in: recording(seconds: 2.3))
+        XCTAssertNil(text)
+        _ = await follower.stop()
+    }
+
+    /// What was settled while talking is not transcribed again at the stop.
+    func testTheTranscriptAtTheStopContinuesFromTheSettledText() async throws {
+        let recorded = recording(seconds: 20)
+        let writer = try openWriter()
+        try write(Array(recorded[..<(11 * 16000)]), with: writer)
+        let follower = RecordingFollower(url: url, pollInterval: .milliseconds(5)) { samples in
+            if samples.count == 11 * 16000 {
+                return [SpokenToken(text: " One", start: 1), SpokenToken(text: " two", start: 9), SpokenToken(text: " three", start: 9.2)]
+            }
+            // "One" was settled at the 5 s mark, so this starts 2 s before that.
+            XCTAssertEqual(samples.count, 17 * 16000 + TrailingSilence.paddingSamples)
+            return [SpokenToken(text: " two", start: 6), SpokenToken(text: " three", start: 6.2)]
+        }
+        await follower.start()
+        try await Task.sleep(for: .milliseconds(100))
+        try write(Array(recorded[(11 * 16000)...]), with: writer)
+        await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(100))
+
+        let text = await follower.textIfOnlySilenceFollowed(in: recorded)
+        XCTAssertEqual(text, "One two three")
+    }
+
     private func openWriter(sampleRate: Double = 16000) throws -> AVAudioFile {
         try AVAudioFile(forWriting: url, settings: [
             AVFormatIDKey: kAudioFormatLinearPCM,

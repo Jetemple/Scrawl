@@ -86,6 +86,20 @@ final class TrailingSpeechDetectorTests: XCTestCase {
         XCTAssertFalse(detector.hasGoneQuiet(at: 2.25))
     }
 
+    /// Audio reaches the app late. The wait is counted in audio, so a stop is never judged on sound from before it.
+    func testAudioThatArrivesLateKeepsTheMicrophoneOpenLonger() throws {
+        var detector = TrailingSpeechDetector()
+        for index in 1...100 {
+            detector.add(decibels: Self.room, at: Double(index) * 0.02)
+        }
+        detector.stopRequested(at: 2.06)
+        XCTAssertFalse(try detector.hasGoneQuiet(at: XCTUnwrap(detector.heardUntil)))
+        for index in 101...109 {
+            detector.add(decibels: Self.room, at: Double(index) * 0.02)
+        }
+        XCTAssertTrue(try detector.hasGoneQuiet(at: XCTUnwrap(detector.heardUntil)))
+    }
+
     func testNeverQuietBeforeAStopIsRequested() {
         var detector = TrailingSpeechDetector()
         for index in 0..<50 {

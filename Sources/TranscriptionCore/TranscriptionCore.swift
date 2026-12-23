@@ -110,6 +110,9 @@ public protocol RecordingFollowingProvider: TranscriptionProvider {
     /// Transcribes the recording at `url` while it is being written. A later `transcribe` call for the
     /// same file picks up from there.
     func followRecording(at url: URL, modelID: String, vocabulary: [String]) async
+    /// Call when the recording at `url` was asked to stop but the microphone is still open. The provider
+    /// transcribes what is there, and `transcribe` uses that text if only silence follows.
+    func recordingIsEnding(at url: URL) async
 }
 
 public protocol ModelRetainingTranscriptionProvider: TranscriptionProvider {

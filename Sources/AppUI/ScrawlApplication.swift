@@ -79,7 +79,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     var stopRequestedAt: TimeInterval?
     var micClosedAt: TimeInterval?
 
-    /// The longest the microphone stays open after a stop is requested. AVAudioRecorder
+    /// The longest the microphone stays open after a stop is requested. The recorder
     /// finalizes the file the instant it is stopped, so a word still being spoken as
     /// the hotkey is released is simply never recorded. Keeping capture running for a
     /// brief grace window lets that trailing word land in the file; if the user has
@@ -1577,7 +1577,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             // hotkey comes up still lands in the file. The overlay stays in its recording
             // state during the window.
             isFinishingCapture = true
-            trailingSpeech.stopRequested(at: stopRequestedAt)
+            beginGraceWindow(stopRequestedAt: stopRequestedAt)
             let work = DispatchWorkItem { [weak self] in
                 self?.finalizeRecordingAndTranscribe(activeOrigin: activeOrigin, reason: reason)
             }

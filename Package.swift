@@ -115,6 +115,7 @@ let package = Package(
         .testTarget(
             name: "DictationBenchmarkTests",
             dependencies: [
+                "AppUI",
                 "AudioCapture",
                 "ParakeetProvider",
                 "TranscriptionCore",

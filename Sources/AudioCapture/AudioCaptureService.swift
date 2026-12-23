@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 
 public struct AudioCaptureConfig: Sendable {
@@ -119,6 +118,9 @@ public protocol AudioCaptureServing: Sendable {
     /// Instantaneous input level in decibels (typically -160...0) for the live
     /// recording indicator. nil when no capture is in progress.
     func currentAveragePower() -> Float?
+    /// Levels measured on the recorded audio itself since the last call, oldest first. Unlike
+    /// `currentAveragePower()` they drop the moment speech stops.
+    func takeLevelReadings() -> [AudioLevelReading]
     /// The file the recording in progress is written to. nil when no capture is in progress.
     var captureFileURL: URL? { get }
 }
@@ -126,6 +128,10 @@ public protocol AudioCaptureServing: Sendable {
 public extension AudioCaptureServing {
     var captureFileURL: URL? {
         nil
+    }
+
+    func takeLevelReadings() -> [AudioLevelReading] {
+        []
     }
 
     /// Default for conformers that only implement the combined `stopCapture()`
@@ -162,7 +168,7 @@ public extension AudioCaptureServing {
 public final class AudioCaptureService: AudioCaptureServing, @unchecked Sendable {
     public let config: AudioCaptureConfig
     private let lock = NSLock()
-    private var recorder: AVAudioRecorder?
+    private var recorder: MicrophoneRecorder?
     private var outputURL: URL?
     /// Microphone-open time for the active recording, kept only while diagnostics are
     /// enabled. `finishCapture()` consumes it into `diagnosticWallSecondsByURL`.
@@ -191,22 +197,19 @@ public final class AudioCaptureService: AudioCaptureServing, @unchecked Sendable
             .appendingPathComponent("scrawl-audio-\(UUID().uuidString)")
             .appendingPathExtension("wav")
 
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: config.sampleRate,
-            AVNumberOfChannelsKey: config.channels,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ]
-
-        guard let recorder = try? AVAudioRecorder(url: outputURL, settings: settings) else {
+        let recorder: MicrophoneRecorder
+        do {
+            recorder = try MicrophoneRecorder(url: outputURL, sampleRate: config.sampleRate, channels: config.channels)
+        } catch {
+            MicrophoneRecorder.log.error("Could not set up the microphone: \(error.localizedDescription, privacy: .public)")
+            try? FileManager.default.removeItem(at: outputURL)
             throw AudioCaptureError.recorderCreationFailed
         }
-
-        recorder.isMeteringEnabled = true
-        guard recorder.record() else {
+        do {
+            try recorder.start()
+        } catch {
+            MicrophoneRecorder.log.error("Could not open the microphone: \(error.localizedDescription, privacy: .public)")
+            try? FileManager.default.removeItem(at: outputURL)
             throw AudioCaptureError.recorderStartFailed
         }
 
@@ -243,8 +246,7 @@ public final class AudioCaptureService: AudioCaptureServing, @unchecked Sendable
         captureStart = startedAt
         startedAt = nil
 
-        durationSeconds = recorder.currentTime
-        recorder.stop()
+        durationSeconds = recorder.stop()
         self.recorder = nil
         self.outputURL = nil
         outputURLCopy = outputURL
@@ -385,8 +387,10 @@ public final class AudioCaptureService: AudioCaptureServing, @unchecked Sendable
     public func currentAveragePower() -> Float? {
         lock.lock()
         defer { lock.unlock() }
-        guard let recorder else { return nil }
-        recorder.updateMeters()
-        return recorder.averagePower(forChannel: 0)
+        return recorder?.averagePower()
+    }
+
+    public func takeLevelReadings() -> [AudioLevelReading] {
+        lock.withLock { recorder?.takeLevelReadings() ?? [] }
     }
 }

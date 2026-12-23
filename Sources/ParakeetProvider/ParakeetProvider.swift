@@ -57,6 +57,12 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
         #endif
     }
 
+    public func recordingIsEnding(at url: URL) async {
+        #if arch(arm64)
+            await session.recordingIsEnding(at: url)
+        #endif
+    }
+
     public func warmUp(modelID: String, language _: String) async {
         #if arch(arm64)
             guard modelID == TranscriptionModelID.parakeetV3 else { return }
@@ -187,6 +193,11 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             await follower.start()
         }
 
+        func recordingIsEnding(at url: URL) async {
+            guard let follower, follower.url == url else { return }
+            await follower.recordingIsEnding()
+        }
+
         func transcribe(
             samples: [Float],
             recordedAt url: URL,
@@ -196,6 +207,10 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             var transcript: GrowingTranscript?
             if let follower, follower.url == url {
                 self.follower = nil
+                if let text = await follower.textIfOnlySilenceFollowed(in: samples) {
+                    didLoadModel()
+                    return text
+                }
                 transcript = await follower.stop()
             }
             guard let transcript, transcript.canFinish(sampleCount: samples.count) else {

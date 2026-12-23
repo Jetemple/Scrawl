@@ -28,6 +28,11 @@ public final class RoutingTranscriptionProvider: ModelRetainingTranscriptionProv
         await provider?.followRecording(at: url, modelID: modelID, vocabulary: vocabulary)
     }
 
+    public func recordingIsEnding(at url: URL) async {
+        // Only Parakeet follows recordings, and it ignores a file it is not following.
+        await (parakeetProvider as? any RecordingFollowingProvider)?.recordingIsEnding(at: url)
+    }
+
     public func warmUp(modelID: String, language: String) async {
         if modelID == TranscriptionModelID.parakeetV3, let parakeetRetainingProvider {
             await parakeetRetainingProvider.warmUp(modelID: modelID, language: language)
