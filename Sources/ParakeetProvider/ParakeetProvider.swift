@@ -162,6 +162,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
         }
 
         private static let log = Logger(subsystem: "com.jetemple.scrawl", category: "Dictionary")
+        private static let failureLog = Logger(subsystem: "com.jetemple.scrawl", category: "FailedRecordings")
 
         private var loaded: Loaded?
         private var loadTask: Task<Loaded, Error>?
@@ -198,11 +199,32 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 transcript = await follower.stop()
             }
             guard let transcript, transcript.canFinish(sampleCount: samples.count) else {
-                return try await decode(samples, vocabulary: vocabulary, didLoadModel: didLoadModel).text
+                return try await finalDecode(samples, vocabulary: vocabulary, didLoadModel: didLoadModel).text
             }
             let start = transcript.tailStart(sampleCount: samples.count)
-            let tail = try await decode(Array(samples[start...]), vocabulary: vocabulary, didLoadModel: didLoadModel)
+            let tail = try await finalDecode(
+                Array(samples[start...]),
+                vocabulary: vocabulary,
+                didLoadModel: didLoadModel
+            )
             return transcript.text(tail: tail.tokens, sampleCount: samples.count)
+        }
+
+        /// The decode the paste is waiting for.
+        private func finalDecode(
+            _ samples: [Float],
+            vocabulary: [String],
+            didLoadModel: @Sendable () -> Void
+        ) async throws -> Decoded {
+            try await tryingTwice {
+                try await decode(samples, vocabulary: vocabulary, didLoadModel: didLoadModel)
+            } beforeSecondTry: { error in
+                Self.failureLog.error("Decode failed, trying again: \(error.localizedDescription, privacy: .public)")
+                // The loaded copy may be what is broken, so the second try gets a fresh one.
+                if inFlightTranscriptions == 0 {
+                    loaded = nil
+                }
+            }
         }
 
         private func decode(

@@ -52,6 +52,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     var preferencesWindowController: PreferencesWindowController?
 
     var updateAvailableItem: NSMenuItem?
+    var failedRecordingsItem: NSMenuItem?
     var updateCheckTimer: Timer?
     let updateCheckStore = UpdateCheckStore()
     lazy var updateCheckCoordinator: UpdateCheckCoordinator = {
@@ -85,7 +86,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     /// already stopped talking, `TrailingSpeechDetector` closes it sooner.
     private static let captureGraceSeconds: TimeInterval = 0.3
     private var insertionTargetApp: NSRunningApplication?
-    private var lastExternalActiveApp: NSRunningApplication?
+    var lastExternalActiveApp: NSRunningApplication?
 
     private var workspaceActivationObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
@@ -209,6 +210,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             refreshSettingsRows()
             refreshModelMenu()
             refreshHistoryMenu()
+            refreshFailedRecordingsMenu()
             updatePermissionRows()
             updateRecordingActionRows()
         }
@@ -963,7 +965,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
     }
 
-    private func validateTranscriptionPrerequisites(origin: RecordingOrigin) -> Bool {
+    func validateTranscriptionPrerequisites(origin: RecordingOrigin) -> Bool {
         let settings = runtime.settingsStore.load()
         if modelCatalog.preparesOnSelection(modelID: settings.modelID) {
             if let failureMessage = parakeetPreparationState.failureMessage {
@@ -1233,6 +1235,11 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             return false
         }
 
+        if transcriptionError.meansNoSpeech {
+            presentNoSpeechDetectedAlert()
+            return true
+        }
+
         switch transcriptionError {
         case .providerUnavailable:
             presentWhisperMissingAlert()
@@ -1240,21 +1247,10 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         case .modelMissing:
             presentMissingModelAlert(triggeredByHotkey: true)
             return true
-        case .noSpeechDetected:
-            presentNoSpeechDetectedAlert()
-            return true
         case .timedOut:
             runtime.overlayController.showTransientMessage("Transcription timed out. Try a shorter clip or a smaller model.")
             return true
-        case let .executionFailed(message):
-            let normalized = message.uppercased()
-            if normalized.contains("BLANK_AUDIO")
-                || normalized.contains("EMPTY TRANSCRIPT")
-                || normalized.contains("NO SPEECH")
-            {
-                presentNoSpeechDetectedAlert()
-                return true
-            }
+        case .noSpeechDetected, .executionFailed:
             return false
         }
     }
@@ -1328,6 +1324,11 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         historyItem.submenu = historySubmenu
         self.historySubmenu = historySubmenu
         menu.addItem(historyItem)
+
+        let failedRecordingsItem = NSMenuItem(title: "Failed Recordings", action: nil, keyEquivalent: "")
+        failedRecordingsItem.isHidden = true
+        menu.addItem(failedRecordingsItem)
+        self.failedRecordingsItem = failedRecordingsItem
 
         let modelsItem = NSMenuItem(title: "Models", action: nil, keyEquivalent: "")
         let modelsSubmenu = NSMenu()
@@ -1615,18 +1616,21 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         updateStatusIcon()
         setStatus("Transcribing...")
 
-        let settings = runtime.settingsStore.load()
         let runtime = runtime
-        let insertionTargetApp = insertionTargetApp
-        let vocabulary = runtime.dictionaryStore.terms()
-        let promptContext = PreferencesContentState.vocabularyPrompt(terms: vocabulary)
-        let targetBundleID = insertionTargetApp?.bundleIdentifier
+        let recording = RecordingToPaste(
+            audioURL: audioURL,
+            durationMS: recordingDurationMS,
+            target: insertionTargetApp,
+            operationGeneration: operationGeneration,
+            reason: reason,
+            isRetry: false
+        )
 
         Task { [weak self] in
-            defer { try? FileManager.default.removeItem(at: audioURL) }
             do {
                 _ = try await runtime.audioCaptureService.analyzeCaptureFile(at: audioURL)
             } catch {
+                try? FileManager.default.removeItem(at: audioURL)
                 await self?.handleStopCaptureError(
                     error,
                     activeOrigin: activeOrigin,
@@ -1634,39 +1638,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                 )
                 return
             }
-            do {
-                let request = TranscriptionRequest(
-                    audioFileURL: audioURL,
-                    modelID: settings.modelID,
-                    language: settings.language,
-                    promptContext: promptContext,
-                    vocabulary: vocabulary.map(\.value),
-                    progressHandler: { [weak self] event in
-                        self?.handleTranscriptionProgress(event, operationGeneration: operationGeneration)
-                    }
-                )
-                let result = try await runtime.whisperProvider.transcribe(request)
-                let corrected = runtime.dictionaryStore.apply(to: result.text)
-                let text = settings.formatted(corrected, appBundleID: targetBundleID)
-                _ = await self?.pasteToTargetApp(
-                    text,
-                    target: insertionTargetApp,
-                    operationGeneration: operationGeneration
-                )
-                await self?.handleTranscriptionSuccess(
-                    latencyMS: result.latencyMS,
-                    recordingDurationMS: recordingDurationMS,
-                    transcript: text,
-                    appBundleID: targetBundleID,
-                    operationGeneration: operationGeneration
-                )
-            } catch {
-                await self?.handleTranscriptionFailure(
-                    error,
-                    reason: reason,
-                    operationGeneration: operationGeneration
-                )
-            }
+            await self?.transcribeAndPaste(recording)
         }
     }
 
@@ -2099,7 +2071,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
     }
 
-    private var hasActiveOperation: Bool {
+    var hasActiveOperation: Bool {
         switch runtime.overlayController.state {
         case .idle:
             false
@@ -2124,17 +2096,18 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
 
     @MainActor
-    private func pasteToTargetApp(
+    func pasteToTargetApp(
         _ text: String,
         target: NSRunningApplication?,
-        operationGeneration: UInt64? = nil
+        operationGeneration: UInt64?,
+        isDictation: Bool
     ) async -> PasteOutcome {
         if let operationGeneration,
            operationGeneration != activeOperationGeneration.current || isCapturingHotkey
         {
             return .failed("Superseded by a newer operation")
         }
-        await focusForPaste(target, isDictation: operationGeneration != nil)
+        await focusForPaste(target, isDictation: isDictation)
         if let operationGeneration,
            operationGeneration != activeOperationGeneration.current || isCapturingHotkey
         {
@@ -2142,7 +2115,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
         do {
             let keepInHistory = runtime.settingsStore.load().keepTranscriptsInClipboardHistory
-            if operationGeneration != nil {
+            if isDictation {
                 logStopTiming()
             }
             try await runtime.textOutputTarget.output(text, markPrivate: !keepInHistory)
@@ -2164,7 +2137,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     @MainActor
     private func pasteToPreviousApp(_ text: String) async -> PasteOutcome {
-        await pasteToTargetApp(text, target: lastExternalActiveApp)
+        await pasteToTargetApp(text, target: lastExternalActiveApp, operationGeneration: nil, isDictation: false)
     }
 
     /// Atomically applies `transform` to the stored settings, then triggers provider
@@ -2217,7 +2190,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
 
     @MainActor
-    private func handleTranscriptionSuccess(
+    func handleTranscriptionSuccess(
         latencyMS: Int,
         recordingDurationMS: Int?,
         transcript: String,
