@@ -34,6 +34,18 @@ final class RoutingTranscriptionProviderTests: XCTestCase {
         XCTAssertEqual(parakeet.transcribeModelIDs, [])
     }
 
+    func testOnlyParakeetFollowsARecordingInProgress() async {
+        let whisper = SpyModelRetainingProvider(resultText: "whisper")
+        let parakeet = SpyModelRetainingProvider(resultText: "parakeet")
+        let router = RoutingTranscriptionProvider(whisperProvider: whisper, parakeetProvider: parakeet)
+        let url = URL(filePath: "/tmp/recording.wav")
+
+        await router.followRecording(at: url, modelID: "ggml-small.en")
+        XCTAssertEqual(parakeet.followedURLs, [])
+        await router.followRecording(at: url, modelID: TranscriptionModelID.parakeetV3)
+        XCTAssertEqual(parakeet.followedURLs, [url])
+    }
+
     func testParakeetModelIDFallsBackToWhisperWhenParakeetProviderIsUnavailable() async throws {
         let whisper = SpyModelRetainingProvider(resultText: "whisper")
         let router = RoutingTranscriptionProvider(
@@ -117,13 +129,14 @@ final class RoutingTranscriptionProviderTests: XCTestCase {
     }
 }
 
-private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvider, @unchecked Sendable {
+private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvider, RecordingFollowingProvider, @unchecked Sendable {
     private let lock = NSLock()
     private let resultText: String
     private var _transcribeModelIDs: [String] = []
     private var _warmUpModelIDs: [String] = []
     private var _prepareModelIDs: [String] = []
     private var _idleOffloadSeconds: TimeInterval?
+    private var _followedURLs: [URL] = []
     private var _shutdownCount = 0
     var preparationProgress: ModelPreparationProgress?
 
@@ -147,6 +160,10 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
         lock.withLock { _idleOffloadSeconds }
     }
 
+    var followedURLs: [URL] {
+        lock.withLock { _followedURLs }
+    }
+
     var shutdownCount: Int {
         lock.withLock { _shutdownCount }
     }
@@ -156,6 +173,12 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
             _transcribeModelIDs.append(request.modelID)
         }
         return TranscriptionResult(text: resultText, latencyMS: 1)
+    }
+
+    func followRecording(at url: URL, modelID _: String) async {
+        lock.withLock {
+            _followedURLs.append(url)
+        }
     }
 
     func warmUp(modelID: String, language _: String) async {

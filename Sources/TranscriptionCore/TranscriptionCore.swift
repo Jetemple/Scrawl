@@ -101,6 +101,13 @@ public protocol TranscriptionProvider: Sendable {
     func transcribe(_ request: TranscriptionRequest) async throws -> TranscriptionResult
 }
 
+/// A provider that can start on a recording before it is finished, so less work is left when it stops.
+public protocol RecordingFollowingProvider: TranscriptionProvider {
+    /// Transcribes the recording at `url` while it is being written. A later `transcribe` call for the
+    /// same file picks up from there.
+    func followRecording(at url: URL, modelID: String) async
+}
+
 public protocol ModelRetainingTranscriptionProvider: TranscriptionProvider {
     func warmUp(modelID: String, language: String) async
     func prepareModel(

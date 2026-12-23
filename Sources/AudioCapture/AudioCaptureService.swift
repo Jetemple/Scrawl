@@ -119,9 +119,15 @@ public protocol AudioCaptureServing: Sendable {
     /// Instantaneous input level in decibels (typically -160...0) for the live
     /// recording indicator. nil when no capture is in progress.
     func currentAveragePower() -> Float?
+    /// The file the recording in progress is written to. nil when no capture is in progress.
+    var captureFileURL: URL? { get }
 }
 
 public extension AudioCaptureServing {
+    var captureFileURL: URL? {
+        nil
+    }
+
     /// Default for conformers that only implement the combined `stopCapture()`
     /// (e.g. test stubs): finishing alone is the whole stop.
     func finishCapture() throws -> URL {
@@ -209,6 +215,10 @@ public final class AudioCaptureService: AudioCaptureServing, @unchecked Sendable
         if CaptureDiagnostics.isEnabled {
             startedAt = Date()
         }
+    }
+
+    public var captureFileURL: URL? {
+        lock.withLock { outputURL }
     }
 
     public func stopCapture() throws -> URL {

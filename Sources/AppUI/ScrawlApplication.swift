@@ -1518,6 +1518,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                     await provider.warmUp(modelID: settings.modelID, language: settings.language)
                 }
             }
+            transcribeWhileRecording(modelID: settings.modelID)
             recordingOrigin = origin
             recordingStartedAt = .now
             activeOperationGeneration.beginActiveOperation()

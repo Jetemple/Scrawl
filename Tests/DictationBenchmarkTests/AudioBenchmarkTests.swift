@@ -15,6 +15,9 @@ import XCTest
 ///
 /// `SCRAWL_BENCH_IDLE_SECONDS` waits before each clip. The Neural Engine is slower after a pause, which is how
 /// dictation really arrives, so back-to-back timings look better than the app feels.
+///
+/// `SCRAWL_BENCH_REALTIME=1` writes each clip to disk at the speed it was spoken while the provider follows it, the
+/// way the app records. The transcription time is then only the wait after the last word.
 final class AudioBenchmarkTests: XCTestCase {
     private struct ClipResult: Codable {
         let seconds: Double
@@ -47,8 +50,12 @@ final class AudioBenchmarkTests: XCTestCase {
         var results: [String: ClipResult] = [:]
         for clip in clips {
             let copy = workFolder.appending(path: clip.lastPathComponent)
-            try FileManager.default.copyItem(at: clip, to: copy)
             try await Task.sleep(for: .seconds(idleSeconds))
+            if environment["SCRAWL_BENCH_REALTIME"] == "1" {
+                try await record(clip, to: copy, followedBy: provider)
+            } else {
+                try FileManager.default.copyItem(at: clip, to: copy)
+            }
             results[clip.lastPathComponent] = await measure(copy, with: provider)
         }
 
@@ -56,6 +63,23 @@ final class AudioBenchmarkTests: XCTestCase {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(results).write(to: URL(filePath: outputPath))
         printSummary(of: Array(results.values))
+    }
+
+    /// Writes `clip` in the 300 ms steps the recorder uses.
+    private func record(_ clip: URL, to copy: URL, followedBy provider: ParakeetTranscriptionProvider) async throws {
+        let bytes = try Data(contentsOf: clip)
+        var written = min(4096, bytes.count)
+        try bytes.prefix(written).write(to: copy)
+        await provider.followRecording(at: copy, modelID: TranscriptionModelID.parakeetV3)
+        let file = try FileHandle(forWritingTo: copy)
+        defer { try? file.close() }
+        try file.seekToEnd()
+        while written < bytes.count {
+            try await Task.sleep(for: .milliseconds(300))
+            let next = min(written + 9600, bytes.count)
+            try file.write(contentsOf: bytes[written ..< next])
+            written = next
+        }
     }
 
     /// Nil when the app would not have typed anything for this clip.

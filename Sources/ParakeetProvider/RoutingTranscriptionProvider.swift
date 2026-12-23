@@ -1,7 +1,9 @@
 import Foundation
 import TranscriptionCore
 
-public final class RoutingTranscriptionProvider: ModelRetainingTranscriptionProvider, @unchecked Sendable {
+public final class RoutingTranscriptionProvider: ModelRetainingTranscriptionProvider, RecordingFollowingProvider,
+    @unchecked Sendable
+{
     private let whisperProvider: any TranscriptionProvider
     private let whisperRetainingProvider: (any ModelRetainingTranscriptionProvider)?
     private let parakeetProvider: (any TranscriptionProvider)?
@@ -19,6 +21,11 @@ public final class RoutingTranscriptionProvider: ModelRetainingTranscriptionProv
 
     public func transcribe(_ request: TranscriptionRequest) async throws -> TranscriptionResult {
         try await provider(for: request.modelID).transcribe(request)
+    }
+
+    public func followRecording(at url: URL, modelID: String) async {
+        let provider = provider(for: modelID) as? any RecordingFollowingProvider
+        await provider?.followRecording(at: url, modelID: modelID)
     }
 
     public func warmUp(modelID: String, language: String) async {

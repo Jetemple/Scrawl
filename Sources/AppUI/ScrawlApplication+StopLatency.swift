@@ -1,5 +1,6 @@
 import AppKit
 import os
+import TranscriptionCore
 
 /// The waits between a hotkey stop and the paste. Lives in this extension file so
 /// ScrawlApplication.swift stays below the SwiftLint file_length ceiling.
@@ -57,5 +58,20 @@ extension StatusBarAppDelegate {
         let total = Int((now - stopRequestedAt) * 1000)
         let micOpen = Int((micClosedAt - stopRequestedAt) * 1000)
         Self.timingLog.notice("Stop to paste: total=\(total)ms micOpen=\(micOpen)ms")
+    }
+}
+
+// MARK: - Transcribing while recording
+
+extension StatusBarAppDelegate {
+    /// Lets the provider work through a long dictation as it is spoken, so the paste does not wait for all of it.
+    func transcribeWhileRecording(modelID: String) {
+        guard
+            let provider = runtime.whisperProvider as? any RecordingFollowingProvider,
+            let url = runtime.audioCaptureService.captureFileURL
+        else {
+            return
+        }
+        Task { await provider.followRecording(at: url, modelID: modelID) }
     }
 }
