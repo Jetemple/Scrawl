@@ -40,9 +40,9 @@ final class TrailingSpeechDetectorTests: XCTestCase {
         Array(repeating: room, count: count)
     }
 
-    func testAlreadyQuietClosesOnceTheMinimumWaitIsOver() throws {
+    func testAlreadyQuietClosesOnceEverythingBeforeTheStopIsHeard() throws {
         let wait = try XCTUnwrap(wait(lastReadings: quiet(10), afterStop: quiet(7)))
-        XCTAssertEqual(wait, 0.12, accuracy: 0.001)
+        XCTAssertEqual(wait, 0.04, accuracy: 0.001)
     }
 
     /// Releasing the key on the last word: the level must stay down for the whole quiet period.
@@ -55,10 +55,16 @@ final class TrailingSpeechDetectorTests: XCTestCase {
         XCTAssertNil(wait(lastReadings: quiet(1), afterStop: Array(repeating: Self.speech, count: 7)))
     }
 
-    /// A word that starts within the minimum wait resets the quiet period.
-    func testWordStartingJustAfterTheStopIsNotCutOff() {
+    func testWordStartingJustBeforeTheStopIsHeardToItsEnd() throws {
+        let lastWord = [Self.speech, Self.speech] + quiet(4)
+        let wait = try XCTUnwrap(wait(lastReadings: quiet(10) + [Self.speech], afterStop: lastWord))
+        XCTAssertEqual(wait, 0.2, accuracy: 0.001)
+    }
+
+    func testWordStartingAfterTheStopIsNotWaitedFor() throws {
         let afterStop = quiet(1) + [Self.speech, Self.speech] + quiet(4)
-        XCTAssertNil(wait(lastReadings: quiet(10), afterStop: afterStop))
+        let wait = try XCTUnwrap(wait(lastReadings: quiet(10), afterStop: afterStop))
+        XCTAssertEqual(wait, 0.04, accuracy: 0.001)
     }
 
     func testSteadyBackgroundNoiseStillCountsAsQuiet() {

@@ -114,12 +114,21 @@ final class AudioBenchmarkTests: XCTestCase {
             detector.add(decibels: MicrophoneRecorder.decibels(of: Data(pieces[index])), at: Double(index + 1) * pieceSeconds)
         }
 
-        for index in 0..<stop - latePieces {
+        // The last 10 seconds arrive at the speed they were spoken: the provider works on them before the stop.
+        let followedPieces = 500
+        let followedFrom = max(1, stop - latePieces - followedPieces)
+        for index in 0..<followedFrom {
             try record(index)
         }
         await provider.followRecording(at: copy, modelID: TranscriptionModelID.parakeetV3, vocabulary: vocabulary)
-        detector.stopRequested(at: Double(stop) * pieceSeconds)
         let clock = ContinuousClock()
+        let followedAt = clock.now
+        for index in followedFrom..<stop - latePieces {
+            let arrival = followedAt + .milliseconds(20 * (index - followedFrom + 1))
+            try await Task.sleep(until: arrival, tolerance: .milliseconds(1), clock: clock)
+            try record(index)
+        }
+        detector.stopRequested(at: Double(stop) * pieceSeconds)
         let stoppedAt = clock.now
         await provider.recordingIsEnding(at: copy)
         let speechHasEnded = OSAllocatedUnfairLock(initialState: false)
