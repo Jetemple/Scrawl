@@ -63,6 +63,14 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
         #endif
     }
 
+    public func speechHasEnded(at url: URL) async -> Bool {
+        #if arch(arm64)
+            await session.speechHasEnded(at: url)
+        #else
+            false
+        #endif
+    }
+
     public func warmUp(modelID: String, language _: String) async {
         #if arch(arm64)
             guard modelID == TranscriptionModelID.parakeetV3 else { return }
@@ -152,7 +160,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
 #if arch(arm64)
     private extension SpokenToken {
         static func tokens(from result: ASRResult) -> [SpokenToken] {
-            (result.tokenTimings ?? []).map { SpokenToken(text: $0.token, start: $0.startTime) }
+            (result.tokenTimings ?? []).map { SpokenToken(text: $0.token, start: $0.startTime, end: $0.endTime) }
         }
     }
 
@@ -196,6 +204,11 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
         func recordingIsEnding(at url: URL) async {
             guard let follower, follower.url == url else { return }
             await follower.recordingIsEnding()
+        }
+
+        func speechHasEnded(at url: URL) async -> Bool {
+            guard let follower, follower.url == url else { return false }
+            return await follower.speechHasEnded()
         }
 
         func transcribe(

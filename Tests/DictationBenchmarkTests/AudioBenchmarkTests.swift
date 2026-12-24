@@ -1,6 +1,7 @@
 @testable import AppUI
 @testable import AudioCapture
 import AVFoundation
+import os
 import ParakeetProvider
 import TranscriptionCore
 import XCTest
@@ -121,11 +122,16 @@ final class AudioBenchmarkTests: XCTestCase {
         let clock = ContinuousClock()
         let stoppedAt = clock.now
         await provider.recordingIsEnding(at: copy)
+        let speechHasEnded = OSAllocatedUnfairLock(initialState: false)
+        Task {
+            let ended = await provider.speechHasEnded(at: copy)
+            speechHasEnded.withLock { $0 = ended }
+        }
         for index in stop - latePieces..<pieces.count {
             let arrival = stoppedAt + .milliseconds(20 * (index - stop + latePieces + 1))
             try await Task.sleep(until: arrival, tolerance: .milliseconds(1), clock: clock)
             try record(index)
-            if detector.hasGoneQuiet(at: Double(index + 1) * pieceSeconds) {
+            if detector.hasGoneQuiet(at: Double(index + 1) * pieceSeconds) || speechHasEnded.withLock({ $0 }) {
                 break
             }
         }

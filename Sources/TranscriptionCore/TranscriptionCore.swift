@@ -113,6 +113,9 @@ public protocol RecordingFollowingProvider: TranscriptionProvider {
     /// Call when the recording at `url` was asked to stop but the microphone is still open. The provider
     /// transcribes what is there, and `transcribe` uses that text if only silence follows.
     func recordingIsEnding(at url: URL) async
+    /// Waits, after `recordingIsEnding`, until the provider knows more. True if the last word was already said,
+    /// so the microphone can close even when music or noise keeps the room from going quiet.
+    func speechHasEnded(at url: URL) async -> Bool
 }
 
 public protocol ModelRetainingTranscriptionProvider: TranscriptionProvider {

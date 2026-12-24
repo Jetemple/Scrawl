@@ -79,7 +79,7 @@ enum VocabularyCorrection {
         for suspect in suspects.reversed() where certain.contains(suspect) || contains(suspect, in: heard) {
             let original = tokens[suspect.tokens].map(\.text).joined()
             let punctuation = String(original.reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
-            let word = SpokenToken(text: " " + suspect.term + punctuation, start: suspect.start)
+            let word = SpokenToken(text: " " + suspect.term + punctuation, start: suspect.start, end: tokens[suspect.tokens].last?.end)
             corrected.replaceSubrange(suspect.tokens, with: [word])
         }
         return corrected

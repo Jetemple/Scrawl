@@ -145,6 +145,106 @@ final class RecordingFollowerTests: XCTestCase {
         XCTAssertEqual(decodes.withLock { $0 }, 1)
     }
 
+    // MARK: - Music or noise in the room
+
+    /// Never quiet: the music between the words is louder than anything that counts as silence.
+    private func music(seconds: Double) -> [Float] {
+        (0..<Int(seconds * 16000)).map { $0 / 1600 % 2 == 0 ? 0.05 : 0.02 }
+    }
+
+    /// Follows a recording with music in it past a stop at 2 s. `decode` gets the number of recorded samples.
+    private func stopWithMusic(
+        lastWordEnd: Double? = 2.1,
+        decode: @escaping @Sendable (Int) throws -> String
+    ) async throws -> (ended: Bool, text: String?) {
+        let writer = try openWriter()
+        try write(music(seconds: 2), with: writer)
+        let follower = RecordingFollower(url: url) { samples in
+            try [SpokenToken(text: decode(samples.count - TrailingSilence.paddingSamples), start: 0.1, end: lastWordEnd)]
+        }
+        await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(50))
+        try write(music(seconds: 0.2), with: writer)
+        let ended = await follower.speechHasEnded()
+        return await (ended, follower.textIfOnlySilenceFollowed(in: music(seconds: 2.3)))
+    }
+
+    func testTheSameWordsTwiceEndTheRecordingWhileMusicPlays() async throws {
+        let result = try await stopWithMusic { $0 > 32000 ? " Ship it." : " ship it" }
+        XCTAssertTrue(result.ended)
+        XCTAssertEqual(result.text, "Ship it.")
+    }
+
+    func testAnotherWordWhileMusicPlaysKeepsTheRecordingGoing() async throws {
+        let result = try await stopWithMusic { $0 > 32000 ? " Ship it now." : " Ship it." }
+        XCTAssertFalse(result.ended)
+        XCTAssertNil(result.text)
+    }
+
+    /// Something was heard for a while after the last word: it may be a word that was not understood yet.
+    func testUnexplainedSoundWhileMusicPlaysKeepsTheRecordingGoing() async throws {
+        for lastWordEnd in [1.5, nil] {
+            let result = try await stopWithMusic(lastWordEnd: lastWordEnd) { _ in " Ship it." }
+            XCTAssertFalse(result.ended)
+            XCTAssertNil(result.text)
+        }
+    }
+
+    func testAFailedOrEmptyTranscriptWhileMusicPlaysProvesNothing() async throws {
+        let empty = try await stopWithMusic { _ in "" }
+        XCTAssertFalse(empty.ended)
+        XCTAssertNil(empty.text)
+        let failed = try await stopWithMusic { count in
+            if count > 32000 {
+                throw CocoaError(.featureUnsupported)
+            }
+            return " Ship it."
+        }
+        XCTAssertFalse(failed.ended)
+        XCTAssertNil(failed.text)
+    }
+
+    /// A second transcript would end long after the microphone closed.
+    func testASlowTranscriptIsNotRepeatedWhileMusicPlays() async throws {
+        let decodes = OSAllocatedUnfairLock(initialState: 0)
+        let result = try await stopWithMusic { _ in
+            decodes.withLock { $0 += 1 }
+            Thread.sleep(forTimeInterval: 0.25)
+            return " Ship it."
+        }
+        XCTAssertFalse(result.ended)
+        XCTAssertNil(result.text)
+        XCTAssertEqual(decodes.withLock { $0 }, 1)
+    }
+
+    /// Long recordings with music: the final decode must not wait for a transcript that nobody will use.
+    func testASlowTranscriptDoesNotHoldUpTheFinishWhileMusicPlays() async throws {
+        try write(music(seconds: 2), with: openWriter())
+        let follower = RecordingFollower(url: url) { _ in
+            try await Task.sleep(for: .seconds(5))
+            return []
+        }
+        await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(50))
+        let clock = ContinuousClock()
+        let closedAt = clock.now
+        let text = await follower.textIfOnlySilenceFollowed(in: music(seconds: 2.3))
+        XCTAssertNil(text)
+        _ = await follower.stop()
+        XCTAssertLessThan(closedAt.duration(to: clock.now), .seconds(1))
+    }
+
+    /// The recording may be thrown away without ever being transcribed.
+    func testWaitingForTheLastWordGivesUpWhenNothingMoreIsRecorded() async throws {
+        for recorded in [music(seconds: 2), recording(seconds: 2)] {
+            try write(recorded, with: openWriter())
+            let follower = RecordingFollower(url: url) { _ in [SpokenToken(text: " Ship", start: 0.1)] }
+            await follower.recordingIsEnding()
+            let ended = await follower.speechHasEnded()
+            XCTAssertFalse(ended)
+        }
+    }
+
     func testAFailedOrEmptyTranscriptAtTheStopIsNotUsed() async throws {
         try write(recording(seconds: 2), with: openWriter())
         for fails in [true, false] {

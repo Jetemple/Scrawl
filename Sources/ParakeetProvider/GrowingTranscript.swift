@@ -4,6 +4,7 @@ import Foundation
 struct SpokenToken: Equatable, Sendable {
     let text: String
     let start: Double
+    var end: Double?
 
     var beginsWord: Bool {
         text.hasPrefix(" ")
@@ -91,6 +92,11 @@ struct GrowingTranscript {
         cut = words[best.index].start - best.gap / 2
     }
 
+    /// When the last word of the recording was over, or nil if that is not known.
+    func lastWordEnd(tail: [SpokenToken], sampleCount: Int) -> Double? {
+        unsettledWords(in: tail, sampleCount: sampleCount).last { !$0.isPunctuation }?.end
+    }
+
     func text(tail: [SpokenToken], sampleCount: Int) -> String {
         (settled + unsettledWords(in: tail, sampleCount: sampleCount)).map(\.text).joined().trimmingCharacters(in: .whitespaces)
     }
@@ -98,7 +104,7 @@ struct GrowingTranscript {
     /// The tail without the words that were settled earlier, with times measured from the start of the recording.
     private func unsettledWords(in tail: [SpokenToken], sampleCount: Int) -> [SpokenToken] {
         let offset = Self.seconds(tailStart(sampleCount: sampleCount))
-        let tokens = tail.map { SpokenToken(text: $0.text, start: $0.start + offset) }
+        let tokens = tail.map { SpokenToken(text: $0.text, start: $0.start + offset, end: $0.end.map { $0 + offset }) }
         guard cut > 0 else { return tokens }
         return Array(tokens.drop { !($0.beginsWord && !$0.isPunctuation && $0.start >= cut) })
     }

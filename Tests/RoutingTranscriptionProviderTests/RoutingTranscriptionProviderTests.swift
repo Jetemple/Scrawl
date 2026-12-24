@@ -59,6 +59,23 @@ final class RoutingTranscriptionProviderTests: XCTestCase {
         XCTAssertEqual(parakeet.endingURLs, [url])
     }
 
+    func testParakeetTellsWhetherTheLastWordWasSaid() async {
+        let parakeet = SpyModelRetainingProvider(resultText: "parakeet")
+        let whisper = SpyModelRetainingProvider(resultText: "whisper")
+        let router = RoutingTranscriptionProvider(whisperProvider: whisper, parakeetProvider: parakeet)
+        let url = URL(filePath: "/tmp/recording.wav")
+
+        let before = await router.speechHasEnded(at: url)
+        XCTAssertFalse(before)
+        await router.recordingIsEnding(at: url)
+        let after = await router.speechHasEnded(at: url)
+        XCTAssertTrue(after)
+
+        let whisperOnly = RoutingTranscriptionProvider(whisperProvider: whisper, parakeetProvider: nil)
+        let withoutParakeet = await whisperOnly.speechHasEnded(at: url)
+        XCTAssertFalse(withoutParakeet)
+    }
+
     func testParakeetModelIDFallsBackToWhisperWhenParakeetProviderIsUnavailable() async throws {
         let whisper = SpyModelRetainingProvider(resultText: "whisper")
         let router = RoutingTranscriptionProvider(
@@ -209,6 +226,10 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
         lock.withLock {
             _endingURLs.append(url)
         }
+    }
+
+    func speechHasEnded(at url: URL) async -> Bool {
+        endingURLs.contains(url)
     }
 
     func warmUp(modelID: String, language _: String) async {

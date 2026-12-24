@@ -33,6 +33,10 @@ public final class RoutingTranscriptionProvider: ModelRetainingTranscriptionProv
         await (parakeetProvider as? any RecordingFollowingProvider)?.recordingIsEnding(at: url)
     }
 
+    public func speechHasEnded(at url: URL) async -> Bool {
+        await (parakeetProvider as? any RecordingFollowingProvider)?.speechHasEnded(at: url) ?? false
+    }
+
     public func warmUp(modelID: String, language: String) async {
         if modelID == TranscriptionModelID.parakeetV3, let parakeetRetainingProvider {
             await parakeetRetainingProvider.warmUp(modelID: modelID, language: language)

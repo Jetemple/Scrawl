@@ -41,11 +41,17 @@ extension StatusBarAppDelegate {
             trailingSpeech.add(decibels: reading.decibels, at: reading.endTime)
         }
         // Judged up to the audio heard so far, so audio that arrives late only keeps the microphone open longer.
-        if let finalize = pendingGraceFinalize, let heardUntil = trailingSpeech.heardUntil, trailingSpeech.hasGoneQuiet(at: heardUntil) {
-            finalize.perform()
-            // The same item is still scheduled for the end of the grace window.
-            finalize.cancel()
+        if let heardUntil = trailingSpeech.heardUntil, trailingSpeech.hasGoneQuiet(at: heardUntil) {
+            endGraceWindow()
         }
+    }
+
+    /// Closes the microphone now if it is only open for a last word.
+    private func endGraceWindow() {
+        guard let finalize = pendingGraceFinalize else { return }
+        finalize.perform()
+        // The same item is still scheduled for the end of the grace window.
+        finalize.cancel()
     }
 
     /// Makes sure `target` has focus before ⌘V is sent.
@@ -102,6 +108,11 @@ extension StatusBarAppDelegate {
         else {
             return
         }
-        Task { await provider.recordingIsEnding(at: url) }
+        Task { @MainActor in
+            await provider.recordingIsEnding(at: url)
+            // A new recording may have started by now, and it is not the one that ended.
+            guard await provider.speechHasEnded(at: url), runtime.audioCaptureService.captureFileURL == url else { return }
+            endGraceWindow()
+        }
     }
 }

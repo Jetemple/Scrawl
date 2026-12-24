@@ -6,6 +6,12 @@ enum TrailingSilence {
     /// 60 ms. How long a sound must be over before it is worth transcribing up to there.
     static let pauseSamples = 960
 
+    /// 100 ms. How much more of the ending a second transcript needs before the same words mean anything.
+    static let lastWordSamples = 1600
+
+    /// More sound than this after the last word may be a word that was not understood yet.
+    static let longestUnexplainedSeconds = 0.2
+
     private static let frameSamples = 320
     /// Half a second. With less than this the background noise is unknown, and nothing counts as silent.
     private static let minimumBackgroundFrames = 25
@@ -27,6 +33,11 @@ enum TrailingSilence {
         let levels = levels(recording).sorted()
         guard levels.count >= minimumBackgroundFrames else { return nil }
         return min(levels[levels.count / 10] * speechToBackgroundRatio, loudestSilence)
+    }
+
+    /// Whether the room is so loud that a silence after the last word cannot be told from the noise.
+    static func isHiddenByNoise(_ limit: Float) -> Bool {
+        limit >= loudestSilence
     }
 
     /// The loudness of every 20 ms.

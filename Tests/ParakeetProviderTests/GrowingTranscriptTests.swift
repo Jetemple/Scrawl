@@ -31,6 +31,22 @@ final class GrowingTranscriptTests: XCTestCase {
         XCTAssertEqual(transcript.text(tail: tail, sampleCount: samples(16)), "Done. Next one")
     }
 
+    func testTheLastWordEndsWhereItWasInTheWholeRecording() {
+        var transcript = GrowingTranscript()
+        let word = SpokenToken(text: " one", start: 1, end: 1.3)
+        let stop = SpokenToken(text: ".", start: 1.4, end: 1.5)
+        XCTAssertEqual(transcript.lastWordEnd(tail: [word, stop], sampleCount: 2 * 16000), 1.3)
+        XCTAssertNil(transcript.lastWordEnd(tail: [], sampleCount: 2 * 16000))
+
+        transcript.settle(
+            tail: [SpokenToken(text: " One", start: 1), SpokenToken(text: " two", start: 9), SpokenToken(text: " three", start: 9.2)],
+            sampleCount: 11 * 16000
+        )
+        // The cut is at 5 s, so a tail for 18 s of recording starts at 3 s.
+        let last = SpokenToken(text: " four", start: 14, end: 14.5)
+        XCTAssertEqual(transcript.lastWordEnd(tail: [last], sampleCount: 18 * 16000), 17.5)
+    }
+
     func testNeverCutsInsideAWord() {
         var transcript = GrowingTranscript()
         transcript.settle(tail: tokens((" Par", 5), ("a", 6), ("keet", 7), (" is", 7.6), (" on", 7.8)), sampleCount: samples(10))
