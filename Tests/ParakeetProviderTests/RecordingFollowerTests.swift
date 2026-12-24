@@ -265,6 +265,7 @@ final class RecordingFollowerTests: XCTestCase {
         await follower.start()
         try await Task.sleep(for: .milliseconds(100))
         await follower.recordingIsEnding()
+        try await Task.sleep(for: .milliseconds(50))
         try write(music(seconds: 0.1), with: writer)
         let ended = await follower.speechHasEnded()
         XCTAssertTrue(ended)
