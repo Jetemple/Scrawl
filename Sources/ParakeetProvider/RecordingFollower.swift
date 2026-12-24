@@ -63,9 +63,8 @@ actor RecordingFollower {
         _ = await headStart?.ending.result
         task?.cancel()
         await task?.value
-        Self.logger.notice(
-            "Transcribed ahead: passes=\(self.passes, privacy: .public) settled=\(self.transcript.cut, privacy: .public)s"
-        )
+        let (passes, settled) = (passes, transcript.cut)
+        Self.logger.notice("Transcribed ahead: passes=\(passes, privacy: .public) settled=\(settled, privacy: .public)s")
         return transcript
     }
 
