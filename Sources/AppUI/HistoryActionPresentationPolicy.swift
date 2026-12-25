@@ -6,6 +6,11 @@ enum PasteOutcome: Equatable {
     var repasteStatus: String? {
         self == .pasted ? "Repasted transcript" : nil
     }
+
+    /// The text is in the app or on the clipboard.
+    var reachedTheUser: Bool {
+        self == .pasted || self == .copiedForSecureInput
+    }
 }
 
 struct HistoryActionPresentationPolicy {

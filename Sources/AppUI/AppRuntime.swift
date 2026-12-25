@@ -26,6 +26,7 @@ public struct AppRuntime {
     public let whisperExecutableURL: URL
     public let disableGPU: Bool
     public let recommendedDefaultModelID: String
+    let failedRecordingStore: FailedRecordingStore
 
     public init(
         permissionManager: PermissionManager,
@@ -40,7 +41,8 @@ public struct AppRuntime {
         modelsDirectoryURL: URL,
         whisperExecutableURL: URL,
         disableGPU: Bool,
-        recommendedDefaultModelID: String
+        recommendedDefaultModelID: String,
+        failedRecordingsDirectoryURL: URL = FileManager.default.temporaryDirectory.appending(path: "Scrawl Failed Recordings")
     ) {
         self.permissionManager = permissionManager
         self.settingsStore = settingsStore
@@ -55,6 +57,7 @@ public struct AppRuntime {
         self.whisperExecutableURL = whisperExecutableURL
         self.disableGPU = disableGPU
         self.recommendedDefaultModelID = recommendedDefaultModelID
+        failedRecordingStore = FailedRecordingStore(directory: failedRecordingsDirectoryURL)
     }
 
     public static func live() -> AppRuntime {
@@ -101,7 +104,8 @@ public struct AppRuntime {
             modelsDirectoryURL: modelsDir,
             whisperExecutableURL: executableURL,
             disableGPU: disableGPU,
-            recommendedDefaultModelID: recommendedDefaultModelID
+            recommendedDefaultModelID: recommendedDefaultModelID,
+            failedRecordingsDirectoryURL: appSupportDirectory.appending(path: "Failed Recordings")
         )
     }
 

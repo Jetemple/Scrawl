@@ -1,0 +1,129 @@
+import AppKit
+
+/// Finds words that sound like a dictionary word but were written differently, such as "codecs" for "Codex".
+///
+/// Parakeet can favor given words while it decodes, but that also changes the ordinary speech around them. So the
+/// normal transcript is kept, and a second decode that favors the dictionary words only settles the suspects.
+/// A suspect that is no real word, such as "Andrel" for "Anduril", needs no second decode.
+enum VocabularyCorrection {
+    struct Suspect: Equatable {
+        let term: String
+        let start: Double
+        let tokens: Range<Int>
+    }
+
+    private struct Word {
+        let text: String
+        let start: Double
+        let tokens: Range<Int>
+    }
+
+    /// Shorter keys match too much ordinary speech.
+    private static let minimumKeyLength = 3
+    /// How far apart the two decodes may place the same word.
+    private static let toleranceSeconds = 0.5
+
+    static func suspects(in tokens: [SpokenToken], vocabulary: [String]) -> [Suspect] {
+        let known = Set(vocabulary.map(plain))
+        let termsByKey = Dictionary(vocabulary.map { (soundKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+            .filter { $0.key.count >= minimumKeyLength }
+        guard !termsByKey.isEmpty else { return [] }
+        // A word is often heard as one word more than it has: "Anduril" as "and rule".
+        let longest = (termsByKey.values.map(wordCount).max() ?? 0) + 1
+
+        let words = words(in: tokens)
+        var suspects: [Suspect] = []
+        var index = 0
+        while index < words.count {
+            var next = index + 1
+            for end in next..<min(index + longest, words.count) + 1 {
+                let phrase = words[index..<end].map(\.text).joined()
+                if known.contains(plain(phrase)) {
+                    next = end
+                    break
+                }
+                if let term = termsByKey[soundKey(phrase)], end - index <= wordCount(term) + 1 {
+                    let range = words[index].tokens.lowerBound..<words[end - 1].tokens.upperBound
+                    suspects.append(Suspect(term: term, start: words[index].start, tokens: range))
+                    next = end
+                    break
+                }
+            }
+            index = next
+        }
+        return suspects
+    }
+
+    /// The suspects written as a single word that English does not have.
+    @MainActor
+    static func madeUp(_ suspects: [Suspect], in tokens: [SpokenToken]) -> [Suspect] {
+        suspects.filter { suspect in
+            let heard = words(in: Array(tokens[suspect.tokens]))
+            guard heard.count == 1, let word = heard.first?.text.trimmingCharacters(in: .alphanumerics.inverted) else { return false }
+            let misspelled = NSSpellChecker.shared.checkSpelling(
+                of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil
+            )
+            return misspelled.location != NSNotFound
+        }
+    }
+
+    /// Replaces the suspects in `certain`, and those that `secondDecode` heard as the dictionary word at the same moment.
+    static func apply(
+        _ suspects: [Suspect],
+        certain: [Suspect] = [],
+        heardIn secondDecode: [SpokenToken],
+        to tokens: [SpokenToken]
+    ) -> [SpokenToken] {
+        let heard = words(in: secondDecode)
+        var corrected = tokens
+        for suspect in suspects.reversed() where certain.contains(suspect) || contains(suspect, in: heard) {
+            let original = tokens[suspect.tokens].map(\.text).joined()
+            let punctuation = String(original.reversed().prefix { !$0.isLetter && !$0.isNumber }.reversed())
+            let word = SpokenToken(text: " " + suspect.term + punctuation, start: suspect.start, end: tokens[suspect.tokens].last?.end)
+            corrected.replaceSubrange(suspect.tokens, with: [word])
+        }
+        return corrected
+    }
+
+    /// Roughly how a phrase sounds: its consonants, plus a mark when it begins with a vowel.
+    static func soundKey(_ phrase: String) -> String {
+        var letters = plain(phrase).filter { ("a"..."z").contains($0) }
+        let sounds = [
+            ("tch", "C"), ("ch", "C"), ("ck", "k"), ("ph", "f"), ("sh", "S"), ("th", "T"), ("dg", "j"), ("x", "ks"),
+            ("ce", "se"), ("ci", "si"), ("cy", "sy"), ("c", "k"), ("q", "k"), ("z", "s"),
+        ]
+        for (spelling, sound) in sounds {
+            letters = letters.replacingOccurrences(of: spelling, with: sound)
+        }
+        var key = letters.first.map { "aeiou".contains($0) } == true ? "A" : ""
+        for letter in letters where !"aeiouwyh".contains(letter) && letter != key.last {
+            key.append(letter)
+        }
+        return key
+    }
+
+    private static func contains(_ suspect: Suspect, in words: [Word]) -> Bool {
+        let length = wordCount(suspect.term)
+        return words.indices.contains { index in
+            index + length <= words.count
+                && abs(words[index].start - suspect.start) <= toleranceSeconds
+                && plain(words[index..<index + length].map(\.text).joined()) == plain(suspect.term)
+        }
+    }
+
+    private static func words(in tokens: [SpokenToken]) -> [Word] {
+        let starts = tokens.indices.filter { $0 == 0 || (tokens[$0].beginsWord && !tokens[$0].isPunctuation) }
+        return starts.enumerated().map { position, start in
+            let range = start..<(position + 1 < starts.count ? starts[position + 1] : tokens.count)
+            return Word(text: tokens[range].map(\.text).joined(), start: tokens[start].start, tokens: range)
+        }
+    }
+
+    private static func wordCount(_ term: String) -> Int {
+        term.split(separator: " ").count
+    }
+
+    private static func plain(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
+    }
+}

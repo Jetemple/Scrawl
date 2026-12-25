@@ -51,9 +51,13 @@ extension StatusBarAppDelegate {
     func handleTranscriptionFailure(
         _ error: Error,
         reason: String,
-        operationGeneration: UInt64
+        operationGeneration: UInt64,
+        isRecordingKept: Bool
     ) {
         guard operationGeneration == activeOperationGeneration.current else {
+            if isRecordingKept {
+                showRecordingKept("Earlier dictation failed")
+            }
             return
         }
         runtime.overlayController.setState(.idle)
@@ -61,8 +65,17 @@ extension StatusBarAppDelegate {
         setStatus("\(reason): \(describe(error))")
         // Make sure every failure is visible without opening the menu. If no specific guidance was
         // shown, fall back to a transient overlay message in the pill the user is already watching.
-        if !presentTranscriptionGuidanceIfNeeded(for: error) {
+        if presentTranscriptionGuidanceIfNeeded(for: error) {
+            return
+        }
+        if isRecordingKept {
+            showRecordingKept("Transcription failed")
+        } else {
             runtime.overlayController.showTransientMessage("Transcription failed — \(describe(error))")
         }
+    }
+
+    private func showRecordingKept(_ problem: String) {
+        runtime.overlayController.showTransientMessage("\(problem). Retry it from the Scrawl menu.", duration: 3)
     }
 }

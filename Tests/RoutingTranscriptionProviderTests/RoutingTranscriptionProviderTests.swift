@@ -34,6 +34,48 @@ final class RoutingTranscriptionProviderTests: XCTestCase {
         XCTAssertEqual(parakeet.transcribeModelIDs, [])
     }
 
+    func testOnlyParakeetFollowsARecordingInProgress() async {
+        let whisper = SpyModelRetainingProvider(resultText: "whisper")
+        let parakeet = SpyModelRetainingProvider(resultText: "parakeet")
+        let router = RoutingTranscriptionProvider(whisperProvider: whisper, parakeetProvider: parakeet)
+        let url = URL(filePath: "/tmp/recording.wav")
+
+        await router.followRecording(at: url, modelID: "ggml-small.en", vocabulary: ["Codex"])
+        XCTAssertEqual(parakeet.followedURLs, [])
+        await router.followRecording(at: url, modelID: TranscriptionModelID.parakeetV3, vocabulary: ["Codex"])
+        XCTAssertEqual(parakeet.followedURLs, [url])
+        XCTAssertEqual(parakeet.followedVocabulary, ["Codex"])
+    }
+
+    func testParakeetIsToldWhenARecordingIsEnding() async {
+        let parakeet = SpyModelRetainingProvider(resultText: "parakeet")
+        let router = RoutingTranscriptionProvider(
+            whisperProvider: SpyModelRetainingProvider(resultText: "whisper"),
+            parakeetProvider: parakeet
+        )
+        let url = URL(filePath: "/tmp/recording.wav")
+
+        await router.recordingIsEnding(at: url)
+        XCTAssertEqual(parakeet.endingURLs, [url])
+    }
+
+    func testParakeetTellsWhetherTheLastWordWasSaid() async {
+        let parakeet = SpyModelRetainingProvider(resultText: "parakeet")
+        let whisper = SpyModelRetainingProvider(resultText: "whisper")
+        let router = RoutingTranscriptionProvider(whisperProvider: whisper, parakeetProvider: parakeet)
+        let url = URL(filePath: "/tmp/recording.wav")
+
+        let before = await router.speechHasEnded(at: url)
+        XCTAssertFalse(before)
+        await router.recordingIsEnding(at: url)
+        let after = await router.speechHasEnded(at: url)
+        XCTAssertTrue(after)
+
+        let whisperOnly = RoutingTranscriptionProvider(whisperProvider: whisper, parakeetProvider: nil)
+        let withoutParakeet = await whisperOnly.speechHasEnded(at: url)
+        XCTAssertFalse(withoutParakeet)
+    }
+
     func testParakeetModelIDFallsBackToWhisperWhenParakeetProviderIsUnavailable() async throws {
         let whisper = SpyModelRetainingProvider(resultText: "whisper")
         let router = RoutingTranscriptionProvider(
@@ -117,13 +159,16 @@ final class RoutingTranscriptionProviderTests: XCTestCase {
     }
 }
 
-private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvider, @unchecked Sendable {
+private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvider, RecordingFollowingProvider, @unchecked Sendable {
     private let lock = NSLock()
     private let resultText: String
     private var _transcribeModelIDs: [String] = []
     private var _warmUpModelIDs: [String] = []
     private var _prepareModelIDs: [String] = []
     private var _idleOffloadSeconds: TimeInterval?
+    private var _followedURLs: [URL] = []
+    private var _followedVocabulary: [String] = []
+    private var _endingURLs: [URL] = []
     private var _shutdownCount = 0
     var preparationProgress: ModelPreparationProgress?
 
@@ -147,6 +192,18 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
         lock.withLock { _idleOffloadSeconds }
     }
 
+    var followedURLs: [URL] {
+        lock.withLock { _followedURLs }
+    }
+
+    var followedVocabulary: [String] {
+        lock.withLock { _followedVocabulary }
+    }
+
+    var endingURLs: [URL] {
+        lock.withLock { _endingURLs }
+    }
+
     var shutdownCount: Int {
         lock.withLock { _shutdownCount }
     }
@@ -156,6 +213,23 @@ private final class SpyModelRetainingProvider: ModelRetainingTranscriptionProvid
             _transcribeModelIDs.append(request.modelID)
         }
         return TranscriptionResult(text: resultText, latencyMS: 1)
+    }
+
+    func followRecording(at url: URL, modelID _: String, vocabulary: [String]) async {
+        lock.withLock {
+            _followedURLs.append(url)
+            _followedVocabulary = vocabulary
+        }
+    }
+
+    func recordingIsEnding(at url: URL) async {
+        lock.withLock {
+            _endingURLs.append(url)
+        }
+    }
+
+    func speechHasEnded(at url: URL) async -> Bool {
+        endingURLs.contains(url)
     }
 
     func warmUp(modelID: String, language _: String) async {

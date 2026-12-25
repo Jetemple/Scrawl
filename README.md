@@ -68,6 +68,7 @@ On first launch, grant Microphone and Accessibility when asked. Scrawl starts wi
 - **Stays warm.** Keeps the model in memory between recordings, unloads it after an idle delay you pick. GPU by default, CPU fallback.
 - **Never records forever.** Recordings stop themselves at a limit you set (1 to 10 minutes), so a stuck key can't run your mic all day.
 - **Custom vocabulary & corrections.** Teach it the names, jargon, and acronyms you use, plus "when Scrawl hears X, write Y" replacements applied at paste.
+- **Keeps failed dictations.** If transcription fails, the recording stays on your Mac so you can retry it from the menu. It's deleted once the text comes through, or when you delete it.
 - **Local history.** Last 100 transcripts with target app and lifetime word count, searchable, on-device. One switch wipes them.
 - **Launch at login.** Start Scrawl in the menu bar when you sign in, from Settings → General.
 
