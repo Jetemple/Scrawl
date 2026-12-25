@@ -69,7 +69,7 @@ final class RecordingFollowerTests: XCTestCase {
             if deletesFile {
                 try FileManager.default.removeItem(at: url)
             }
-            try await Task.sleep(for: .milliseconds(200))
+            try await waitUntil { await !follower.isFollowing }
             let isFollowing = await follower.isFollowing
             XCTAssertFalse(isFollowing)
         }
@@ -110,16 +110,18 @@ final class RecordingFollowerTests: XCTestCase {
     }
 
     func testAWordFinishedAfterTheStopIsTranscribedAgainBeforeTheRecordingEnds() async throws {
+        let decodes = OSAllocatedUnfairLock(initialState: 0)
         let writer = try openWriter()
         try write(recording(seconds: 2), with: writer)
         let follower = RecordingFollower(url: url) { samples in
-            [SpokenToken(text: samples.count > 33600 + TrailingSilence.paddingSamples ? " Ship it." : " Ship", start: 0.1)]
+            decodes.withLock { $0 += 1 }
+            return [SpokenToken(text: samples.count > 33600 + TrailingSilence.paddingSamples ? " Ship it." : " Ship", start: 0.1)]
         }
         await follower.recordingIsEnding()
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { decodes.withLock { $0 } == 1 }
         let ending = [Float](repeating: 0.05, count: 1600) + [Float](repeating: 0, count: 1600)
         try write(ending, with: writer)
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { decodes.withLock { $0 } == 2 }
 
         let finished = recording(seconds: 2) + ending + [Float](repeating: 0, count: 1600)
         let text = await follower.textIfOnlySilenceFollowed(in: finished)
@@ -135,7 +137,7 @@ final class RecordingFollowerTests: XCTestCase {
             return [SpokenToken(text: " Ship", start: 0.1)]
         }
         await follower.recordingIsEnding()
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { decodes.withLock { $0 } == 1 }
         try write([Float](repeating: 0.05, count: 3200), with: writer)
         try await Task.sleep(for: .milliseconds(100))
 
@@ -155,7 +157,7 @@ final class RecordingFollowerTests: XCTestCase {
                 return [SpokenToken(text: " Ship it.", start: 0.1)]
             }
             await follower.start()
-            try await Task.sleep(for: .milliseconds(100))
+            try await waitUntil { decodes.withLock { $0 } > 0 }
             XCTAssertEqual(decodes.withLock { $0 }, 1)
 
             if isHotkeyStop {
@@ -199,18 +201,22 @@ final class RecordingFollowerTests: XCTestCase {
     }
 
     /// Follows a recording with music in it past a stop at 2 s. `decode` gets the number of recorded samples.
+    /// A slow test machine must not run into the time limit for the second transcript, so it is long by default.
     private func stopWithMusic(
         lastWordEnd: Double? = 2.1,
         heardAfterStop: Double = 0.15,
+        latestSecondTranscript: Duration = .seconds(10),
         decode: @escaping @Sendable (Int) throws -> String
     ) async throws -> (ended: Bool, text: String?) {
+        let decodes = OSAllocatedUnfairLock(initialState: 0)
         let writer = try openWriter()
         try write(music(seconds: 2), with: writer)
-        let follower = RecordingFollower(url: url) { samples in
-            try [SpokenToken(text: decode(samples.count - TrailingSilence.paddingSamples), start: 0.1, end: lastWordEnd)]
+        let follower = RecordingFollower(url: url, latestSecondTranscript: latestSecondTranscript) { samples in
+            decodes.withLock { $0 += 1 }
+            return try [SpokenToken(text: decode(samples.count - TrailingSilence.paddingSamples), start: 0.1, end: lastWordEnd)]
         }
         await follower.recordingIsEnding()
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { decodes.withLock { $0 } > 0 }
         try write(music(seconds: heardAfterStop), with: writer)
         let ended = await follower.speechHasEnded()
         return await (ended, follower.textIfOnlySilenceFollowed(in: music(seconds: 2.3)))
@@ -234,16 +240,16 @@ final class RecordingFollowerTests: XCTestCase {
             let decodes = OSAllocatedUnfairLock(initialState: [Int]())
             let writer = try openWriter()
             try write(music(seconds: 2), with: writer)
-            let follower = RecordingFollower(url: url, pollInterval: .milliseconds(5)) { samples in
+            let follower = RecordingFollower(url: url, pollInterval: .milliseconds(5), latestSecondTranscript: .seconds(10)) { samples in
                 let count = samples.count - TrailingSilence.paddingSamples
                 decodes.withLock { $0.append(count) }
                 return [SpokenToken(text: count > 32000 ? atStop : " ship it", start: 0.1, end: 2.1)]
             }
             await follower.start()
-            try await Task.sleep(for: .milliseconds(100))
+            try await waitUntil { decodes.withLock { $0.count } == 1 }
             try write(music(seconds: 0.15), with: writer)
             await follower.recordingIsEnding()
-            try await Task.sleep(for: .milliseconds(50))
+            try await waitUntil { decodes.withLock { $0.count } == 2 }
             try write(music(seconds: 0.1), with: writer)
             _ = await follower.speechHasEnded()
 
@@ -258,14 +264,15 @@ final class RecordingFollowerTests: XCTestCase {
         let decodes = OSAllocatedUnfairLock(initialState: 0)
         let writer = try openWriter()
         try write(music(seconds: 2) + [Float](repeating: 0.001, count: 1600), with: writer)
-        let follower = RecordingFollower(url: url, pollInterval: .milliseconds(5)) { _ in
+        let follower = RecordingFollower(url: url, pollInterval: .milliseconds(5), latestSecondTranscript: .seconds(10)) { _ in
             decodes.withLock { $0 += 1 }
             return [SpokenToken(text: " Ship it.", start: 0.1, end: 2.1)]
         }
         await follower.start()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { decodes.withLock { $0 } == 1 }
         await follower.recordingIsEnding()
-        try await Task.sleep(for: .milliseconds(50))
+        // Nothing is transcribed at this stop, so there is nothing to wait for but time.
+        try await Task.sleep(for: .milliseconds(200))
         try write(music(seconds: 0.1), with: writer)
         let ended = await follower.speechHasEnded()
         XCTAssertTrue(ended)
@@ -305,7 +312,7 @@ final class RecordingFollowerTests: XCTestCase {
     /// A second transcript would end long after the microphone closed.
     func testASlowTranscriptIsNotRepeatedWhileMusicPlays() async throws {
         let decodes = OSAllocatedUnfairLock(initialState: 0)
-        let result = try await stopWithMusic { _ in
+        let result = try await stopWithMusic(latestSecondTranscript: .milliseconds(180)) { _ in
             decodes.withLock { $0 += 1 }
             Thread.sleep(forTimeInterval: 0.25)
             return " Ship it."
@@ -395,6 +402,14 @@ final class RecordingFollowerTests: XCTestCase {
         XCTAssertEqual(text, "One two three")
         // "One" was settled at the 5 s mark, so the decode at the stop starts 2 s before that.
         XCTAssertEqual(decoded.withLock { $0 }, 17 * 16000 + TrailingSilence.paddingSamples)
+    }
+
+    /// Waits for something the follower does in the background, however slow the machine is. Gives up after 10 seconds.
+    private func waitUntil(_ condition: () async -> Bool) async throws {
+        let giveUp = ContinuousClock.now + .seconds(10)
+        while await !condition(), ContinuousClock.now < giveUp {
+            try await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     private func openWriter(sampleRate: Double = 16000) throws -> AVAudioFile {

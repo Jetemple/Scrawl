@@ -21,7 +21,7 @@ actor RecordingFollower {
     /// About a second, well past the longest wait for a last word.
     private let maximumEndingPolls = 50
     /// A second transcript started later than this after the stop would only add to the wait.
-    private let latestSecondTranscript = Duration.milliseconds(180)
+    private let latestSecondTranscript: Duration
     private var transcript = GrowingTranscript()
     private var passes = 0
     private var task: Task<Void, Never>?
@@ -40,11 +40,13 @@ actor RecordingFollower {
         url: URL,
         pollInterval: Duration = .milliseconds(40),
         maximumIdlePolls: Int = 250,
+        latestSecondTranscript: Duration = .milliseconds(180),
         decode: @escaping Decode
     ) {
         self.url = url
         self.pollInterval = pollInterval
         self.maximumIdlePolls = maximumIdlePolls
+        self.latestSecondTranscript = latestSecondTranscript
         self.decode = decode
     }
 
