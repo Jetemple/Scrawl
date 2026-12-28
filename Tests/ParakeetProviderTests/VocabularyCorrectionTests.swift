@@ -21,6 +21,17 @@ final class VocabularyCorrectionTests: XCTestCase {
         XCTAssertEqual(correct("Open clawed code now.", secondDecode: "Open claude code now."), "Open Claude Code now.")
     }
 
+    func testDoesNotRepeatTheLastWordOfATermWhenItAddsNoConsonants() {
+        let terms = ["Scale AI"]
+        for text in ["Ask Scale AI about it.", "Ask OpenAI about it."] {
+            XCTAssertEqual(VocabularyCorrection.suspects(in: spoken(text), vocabulary: ["Scale AI", "OpenAI", "Open AI"]), [], text)
+        }
+        XCTAssertEqual(
+            correct("Ask skill AI about it.", secondDecode: "Ask Scale AI about it.", vocabulary: terms),
+            "Ask Scale AI about it."
+        )
+    }
+
     func testTakesNothingElseFromTheSecondDecode() {
         XCTAssertEqual(
             correct("Compare the results of codecs.", secondDecode: "Prepare a result for codex."),
@@ -62,6 +73,16 @@ final class VocabularyCorrectionTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testWordsOfAnotherLanguageAreNotMadeUp() {
+        for text in ["une fonction linéaire simple", "der Rost am Auto"] {
+            let tokens = spoken(text)
+            let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: ["Linear", "Rust"])
+            XCTAssertEqual(suspects.count, 1, text)
+            XCTAssertEqual(VocabularyCorrection.madeUp(suspects, in: tokens), [], text)
+        }
+    }
+
     func testShortWordsAreNotListenedFor() {
         XCTAssertEqual(VocabularyCorrection.suspects(in: spoken("the key is here"), vocabulary: ["Kai", "日本"]), [])
     }
@@ -74,9 +95,9 @@ final class VocabularyCorrectionTests: XCTestCase {
         XCTAssertNotEqual(VocabularyCorrection.soundKey("Boston"), VocabularyCorrection.soundKey("fasten"))
     }
 
-    private func correct(_ text: String, secondDecode: String) -> String {
+    private func correct(_ text: String, secondDecode: String, vocabulary terms: [String]? = nil) -> String {
         let tokens = spoken(text)
-        let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: vocabulary)
+        let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: terms ?? vocabulary)
         return VocabularyCorrection.apply(suspects, heardIn: spoken(secondDecode), to: tokens)
             .map(\.text).joined().trimmingCharacters(in: .whitespaces)
     }

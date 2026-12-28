@@ -1,4 +1,5 @@
 import AppKit
+import NaturalLanguage
 
 /// Finds words that sound like a dictionary word but were written differently, such as "codecs" for "Codex".
 ///
@@ -22,6 +23,8 @@ enum VocabularyCorrection {
     private static let minimumKeyLength = 3
     /// How far apart the two decodes may place the same word.
     private static let toleranceSeconds = 0.5
+    /// Short English phrases with a made-up word in them score above this, and other languages below it.
+    private static let minimumEnglishProbability = 0.1
 
     static func suspects(in tokens: [SpokenToken], vocabulary: [String]) -> [Suspect] {
         let known = Set(vocabulary.map(plain))
@@ -35,29 +38,34 @@ enum VocabularyCorrection {
         var suspects: [Suspect] = []
         var index = 0
         while index < words.count {
-            var next = index + 1
-            for end in next..<min(index + longest, words.count) + 1 {
-                let phrase = words[index..<end].map(\.text).joined()
-                if known.contains(plain(phrase)) {
-                    next = end
-                    break
-                }
-                if let term = termsByKey[soundKey(phrase)], end - index <= wordCount(term) + 1 {
-                    let range = words[index].tokens.lowerBound..<words[end - 1].tokens.upperBound
-                    suspects.append(Suspect(term: term, start: words[index].start, tokens: range))
-                    next = end
-                    break
-                }
+            let phrases = (index + 1...min(index + longest, words.count)).map { end in
+                (end: end, text: words[index..<end].map(\.text).joined())
             }
-            index = next
+            if let correct = phrases.first(where: { known.contains(plain($0.text)) }) {
+                index = correct.end
+                continue
+            }
+            let matches = phrases.compactMap { phrase in
+                termsByKey[soundKey(phrase.text)].map { (end: phrase.end, term: $0, extraWords: phrase.end - index - wordCount($0)) }
+            }
+            // "skill" sounds like "Scale AI" on its own, but in "skill AI" both words have to be replaced.
+            guard let best = matches.filter({ $0.extraWords <= 1 }).min(by: { abs($0.extraWords) < abs($1.extraWords) }) else {
+                index += 1
+                continue
+            }
+            let range = words[index].tokens.lowerBound..<words[best.end - 1].tokens.upperBound
+            suspects.append(Suspect(term: best.term, start: words[index].start, tokens: range))
+            index = best.end
         }
         return suspects
     }
 
-    /// The suspects written as a single word that English does not have.
+    /// The suspects written as a single word that English does not have. None if the speech may be in another
+    /// language, where such a word can be a real one.
     @MainActor
     static func madeUp(_ suspects: [Suspect], in tokens: [SpokenToken]) -> [Suspect] {
-        suspects.filter { suspect in
+        guard mayBeEnglish(tokens.map(\.text).joined()) else { return [] }
+        return suspects.filter { suspect in
             let heard = words(in: Array(tokens[suspect.tokens]))
             guard heard.count == 1, let word = heard.first?.text.trimmingCharacters(in: .alphanumerics.inverted) else { return false }
             let misspelled = NSSpellChecker.shared.checkSpelling(
@@ -65,6 +73,12 @@ enum VocabularyCorrection {
             )
             return misspelled.location != NSNotFound
         }
+    }
+
+    private static func mayBeEnglish(_ text: String) -> Bool {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.languageHypotheses(withMaximum: 5)[.english, default: 0] >= minimumEnglishProbability
     }
 
     /// Replaces the suspects in `certain`, and those that `secondDecode` heard as the dictionary word at the same moment.
