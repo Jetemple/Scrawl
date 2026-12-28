@@ -36,6 +36,10 @@ public final class RecordingOverlayController: @unchecked Sendable {
         levelTimer != nil
     }
 
+    var shownText: String? {
+        titleLabel?.stringValue
+    }
+
     var isShowingWaveform: Bool {
         waveformView?.isHidden == false
     }

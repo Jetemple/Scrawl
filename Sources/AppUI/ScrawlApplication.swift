@@ -2189,6 +2189,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         return String(describing: error)
     }
 
+    /// Returns whether the transcript was saved to the history.
     @MainActor
     func handleTranscriptionSuccess(
         latencyMS: Int,
@@ -2196,7 +2197,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         transcript: String,
         appBundleID: String?,
         operationGeneration: UInt64
-    ) async {
+    ) async -> Bool {
         let originatingStatusGeneration: UInt64?
         if operationGeneration == activeOperationGeneration.current {
             runtime.overlayController.setState(.idle)
@@ -2214,7 +2215,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         let coordinator = transcriptHistoryCoordinator
         do {
-            try await Task.detached(priority: .utility) {
+            let isSaved = try await Task.detached(priority: .utility) {
                 try coordinator.add(
                     text: transcript,
                     recordingDurationMS: recordingDurationMS,
@@ -2224,6 +2225,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
             }.value
             refreshHistoryMenu()
             refreshPreferencesWindow()
+            return isSaved
         } catch {
             refreshHistoryMenu()
             refreshPreferencesWindow()
@@ -2237,6 +2239,7 @@ final class StatusBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
                 applyStatus("History unavailable: \(describe(error))", autoClear: false)
                 runtime.overlayController.showTransientMessage("Transcript history could not be saved")
             }
+            return false
         }
     }
 

@@ -44,17 +44,17 @@ extension StatusBarAppDelegate {
                 operationGeneration: generation,
                 isDictation: !recording.isRetry
             )
-            await handleTranscriptionSuccess(
+            let isSaved = await handleTranscriptionSuccess(
                 latencyMS: result.latencyMS,
                 recordingDurationMS: recording.durationMS,
                 transcript: text,
                 appBundleID: appBundleID,
                 operationGeneration: generation
             )
-            if outcome.reachedTheUser || settings.isTranscriptHistoryEnabled {
+            if outcome.reachedTheUser || isSaved {
                 try? FileManager.default.removeItem(at: recording.audioURL)
-            } else {
-                keep(recording)
+            } else if keep(recording) {
+                await showUnpastedRecordingKept(after: outcome, operationGeneration: generation)
             }
         } catch {
             let isKept = keepAfterFailure(recording, error: error)
@@ -75,7 +75,6 @@ extension StatusBarAppDelegate {
         return keep(recording)
     }
 
-    @discardableResult
     private func keep(_ recording: RecordingToPaste) -> Bool {
         do {
             try runtime.failedRecordingStore.keep(recording.audioURL)
@@ -167,6 +166,7 @@ extension StatusBarAppDelegate {
         alert.informativeText = "This permanently deletes every recording Scrawl could not turn into text."
         alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
+        NSApplication.shared.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
             try runtime.failedRecordingStore.deleteAll()

@@ -4,7 +4,7 @@ import AudioCapture
 import DictionaryStore
 import HotkeyEngine
 import Permissions
-import RecordingOverlay
+@testable import RecordingOverlay
 import SettingsStore
 import TextOutput
 import TranscriptHistoryStore
@@ -19,6 +19,7 @@ final class FailedRecordingFlowTests: XCTestCase {
     private var output: RecordedOutput!
     private var settingsStore: SettingsStore!
     private var app: StatusBarAppDelegate!
+    private var history: UnreliableHistory!
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "flow-\(UUID().uuidString)")
@@ -27,6 +28,7 @@ final class FailedRecordingFlowTests: XCTestCase {
         try Data().write(to: models.appending(path: "ggml-small.en.bin"))
         transcriber = ScriptedTranscriber()
         output = RecordedOutput()
+        history = UnreliableHistory()
         settingsStore = try SettingsStore(defaults: XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
         app = StatusBarAppDelegate(runtime: AppRuntime(
             permissionManager: PermissionManager(),
@@ -36,7 +38,7 @@ final class FailedRecordingFlowTests: XCTestCase {
             audioCaptureService: UnusedAudioCapture(),
             textOutputTarget: output,
             dictionaryStore: InMemoryDictionaryStore(),
-            transcriptHistoryStore: InMemoryTranscriptHistoryStore(),
+            transcriptHistoryStore: history,
             whisperProvider: transcriber,
             modelsDirectoryURL: models,
             whisperExecutableURL: URL(filePath: "/usr/bin/true"),
@@ -133,6 +135,58 @@ final class FailedRecordingFlowTests: XCTestCase {
         XCTAssertEqual(app.runtime.transcriptHistoryStore.records().map(\.text), ["two"])
     }
 
+    func testTextThatWasNotPastedKeepsItsRecordingWhenTheHistoryCannotBeSaved() async throws {
+        output.error = TextOutputError.accessibilityPermissionRequired
+        history.error = CocoaError(.fileWriteOutOfSpace)
+        let audio = try writeSilentRecording(in: folder)
+        transcriber.results = [.success("nowhere to be found")]
+
+        await app.transcribeAndPaste(dictation(audio))
+
+        XCTAssertEqual(kept(), [audio.lastPathComponent])
+    }
+
+    func testTurningHistoryOffDuringADictationKeepsTextThatWasNotPasted() async throws {
+        let audio = try writeSilentRecording(in: folder)
+        transcriber.results = [.success("superseded")]
+        let settings: SettingsStore = settingsStore
+        transcriber.whileTranscribing = { try settings.mutate { $0.isTranscriptHistoryEnabled = false } }
+        let recording = dictation(audio)
+        app.activeOperationGeneration.beginActiveOperation()
+
+        await app.transcribeAndPaste(recording)
+
+        XCTAssertEqual(output.texts, [])
+        XCTAssertEqual(kept(), [audio.lastPathComponent])
+    }
+
+    func testAKeptRecordingAlwaysSaysWhereToRetryIt() async throws {
+        try settingsStore.mutate { $0.isTranscriptHistoryEnabled = false }
+        output.error = TextOutputError.accessibilityPermissionRequired
+
+        transcriber.results = [.success("not pasted")]
+        try await app.transcribeAndPaste(dictation(writeSilentRecording(in: folder)))
+        let notPasted = try XCTUnwrap(app.runtime.overlayController.shownText)
+        XCTAssertTrue(notPasted.hasPrefix("Couldn't paste. Retry it from the Scrawl menu."), notPasted)
+        XCTAssertTrue(notPasted.contains("Accessibility permission"), notPasted)
+
+        transcriber.results = [.failure(TranscriptionError.timedOut(seconds: 60))]
+        try await app.transcribeAndPaste(dictation(writeSilentRecording(in: folder)))
+        let timedOut = try XCTUnwrap(app.runtime.overlayController.shownText)
+        XCTAssertTrue(timedOut.contains("timed out"), timedOut)
+        XCTAssertTrue(timedOut.contains("retry it from the Scrawl menu"), timedOut)
+
+        transcriber.results = [.success("superseded")]
+        let earlier = try dictation(writeSilentRecording(in: folder))
+        app.activeOperationGeneration.beginActiveOperation()
+        await app.transcribeAndPaste(earlier)
+        XCTAssertEqual(
+            app.runtime.overlayController.shownText,
+            "Earlier dictation wasn't pasted. Retry it from the Scrawl menu."
+        )
+        XCTAssertEqual(kept().count, 3)
+    }
+
     private func dictation(_ audio: URL) -> RecordingToPaste {
         RecordingToPaste(
             audioURL: audio,
@@ -160,9 +214,11 @@ private struct ChipBusy: Error {}
 
 private final class ScriptedTranscriber: TranscriptionProvider, @unchecked Sendable {
     var results: [Result<String, Error>] = []
+    var whileTranscribing: () throws -> Void = {}
 
     func transcribe(_: TranscriptionRequest) async throws -> TranscriptionResult {
-        try TranscriptionResult(text: results.removeFirst().get(), latencyMS: 1)
+        try whileTranscribing()
+        return try TranscriptionResult(text: results.removeFirst().get(), latencyMS: 1)
     }
 }
 
@@ -175,6 +231,30 @@ private final class RecordedOutput: TextOutputTarget, @unchecked Sendable {
             throw error
         }
         texts.append(text)
+    }
+}
+
+private final class UnreliableHistory: TranscriptHistoryStoring, @unchecked Sendable {
+    private let store = InMemoryTranscriptHistoryStore()
+    var error: Error?
+
+    func records() -> [TranscriptRecord] {
+        store.records()
+    }
+
+    func add(_ record: TranscriptRecord) throws {
+        if let error {
+            throw error
+        }
+        try store.add(record)
+    }
+
+    func delete(ids: Set<UUID>) throws {
+        try store.delete(ids: ids)
+    }
+
+    func clear() throws {
+        try store.clear()
     }
 }
 

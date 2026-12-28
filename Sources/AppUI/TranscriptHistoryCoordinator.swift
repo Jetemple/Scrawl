@@ -31,13 +31,15 @@ final class TranscriptHistoryCoordinator: @unchecked Sendable {
         return seeded
     }
 
+    /// Returns whether the text was saved. It is not while the history is turned off.
+    @discardableResult
     func add(
         text: String,
         createdAt: Date = .now,
         recordingDurationMS: Int? = nil,
         transcriptionLatencyMS: Int? = nil,
         appBundleID: String? = nil
-    ) throws {
+    ) throws -> Bool {
         try lock.withLock {
             let record = TranscriptRecord(
                 id: UUID(),
@@ -50,8 +52,9 @@ final class TranscriptHistoryCoordinator: @unchecked Sendable {
             var lifetime = lifetimeWordsUnlocked()
             lifetime.add(record)
             defaults.set(lifetime.total, forKey: Self.lifetimeWordsKey)
-            guard settingsStore.load().isTranscriptHistoryEnabled else { return }
+            guard settingsStore.load().isTranscriptHistoryEnabled else { return false }
             try historyStore.add(record)
+            return true
         }
     }
 
