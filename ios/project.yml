@@ -11,7 +11,7 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: 0.1.0
-    CURRENT_PROJECT_VERSION: 2
+    CURRENT_PROJECT_VERSION: 3
     # Apple silicon only; FluidAudio's Parakeet path is arm64-only anyway.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 packages:
