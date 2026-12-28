@@ -112,8 +112,24 @@ public enum AudioLevelAnalyzer {
         windowSeconds: Double = 0.03,
         activeRMS: Double = 0.0075
     ) -> AudioAnalysis {
+        measure(
+            samples: samples,
+            sampleRate: sampleRate,
+            silenceThresholdRMS: silenceThresholdRMS,
+            windowSeconds: windowSeconds,
+            activeRMS: activeRMS
+        ).analysis
+    }
+
+    static func measure(
+        samples: [Int16],
+        sampleRate: Double,
+        silenceThresholdRMS: Double,
+        windowSeconds: Double,
+        activeRMS: Double
+    ) -> (analysis: AudioAnalysis, rms: Double) {
         guard !samples.isEmpty, sampleRate > 0, windowSeconds > 0 else {
-            return AudioAnalysis(isSilent: true, longestActiveSeconds: 0, totalActiveSeconds: 0)
+            return (AudioAnalysis(isSilent: true, longestActiveSeconds: 0, totalActiveSeconds: 0), 0)
         }
         let windowSize = max(1, Int(sampleRate * windowSeconds))
         var grandSum = 0.0
@@ -143,11 +159,12 @@ public enum AudioLevelAnalyzer {
             if windowCount == windowSize { closeWindow() }
         }
         if windowCount > 0 { closeWindow() }
-        return AudioAnalysis(
-            isSilent: sqrt(grandSum / Double(samples.count)) < silenceThresholdRMS,
+        let rms = sqrt(grandSum / Double(samples.count))
+        return (AudioAnalysis(
+            isSilent: rms < silenceThresholdRMS,
             longestActiveSeconds: longestRun,
             totalActiveSeconds: totalActive
-        )
+        ), rms)
     }
 
     // MARK: - Private helpers

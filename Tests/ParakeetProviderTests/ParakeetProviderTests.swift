@@ -21,26 +21,26 @@ final class ParakeetProviderTests: XCTestCase {
 
         func testDownloadProgressMapperUsesFluidByteFractionNotFileCount() {
             let progress = DownloadProgress(
-                fractionCompleted: 0.485, // full-range byte fraction in v0.17.4
+                fractionCompleted: 0.485, // FluidAudio byte fraction; download half tops out at 0.5
                 phase: .downloading(completedFiles: 1, totalFiles: 23)
             )
 
             let mapped = ParakeetDownloadProgressMapper.map(progress)
 
             XCTAssertEqual(mapped.phase, .downloading)
-            // 0.485 passes through — byte-driven, NOT the 1/23 the file count would give.
-            XCTAssertEqual(mapped.fractionCompleted ?? -1, 0.485, accuracy: 0.001)
+            // 0.485 * 2 ≈ 0.97 — byte-driven, NOT the 1/23 the file count would give.
+            XCTAssertEqual(mapped.fractionCompleted ?? -1, 0.97, accuracy: 0.001)
         }
 
         func testDownloadProgressMapperClampsByteFractionAtDownloadCompletion() {
             let progress = DownloadProgress(
-                fractionCompleted: 1.5,
+                fractionCompleted: 0.75,
                 phase: .downloading(completedFiles: 23, totalFiles: 23)
             )
 
             let mapped = ParakeetDownloadProgressMapper.map(progress)
 
-            XCTAssertEqual(mapped.fractionCompleted ?? -1, 1.0, accuracy: 0.001) // over-range clamps to 1.0
+            XCTAssertEqual(mapped.fractionCompleted ?? -1, 1.0, accuracy: 0.001) // 0.75*2 clamped to 1.0
         }
 
         func testDownloadProgressMapperTreatsCompileAsOptimizing() {

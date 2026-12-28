@@ -22,6 +22,7 @@ final class PreferencesHistoryView: NSView, NSTableViewDataSource, NSTableViewDe
     private var listHeightConstraint: NSLayoutConstraint?
     private var actionBarView: NSView?
     private let stateTitle = NSTextField(labelWithString: "")
+    private let lifetimeWordsLabel = NSTextField(labelWithString: "")
     private let stateDetail = NSTextField(wrappingLabelWithString: "")
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
     private let repasteButton = NSButton(title: "Paste Again", target: nil, action: nil)
@@ -81,8 +82,15 @@ final class PreferencesHistoryView: NSView, NSTableViewDataSource, NSTableViewDe
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(records: [TranscriptRecord], isEnabled: Bool, loadErrorDescription: String?) {
+    var lifetimeWordsText: String {
+        lifetimeWordsLabel.stringValue
+    }
+
+    func update(records: [TranscriptRecord], isEnabled: Bool, loadErrorDescription: String?, lifetimeWords: Int = 0) {
         syncToggleState(isEnabled: isEnabled)
+        lifetimeWordsLabel.stringValue = lifetimeWords > 0
+            ? "\(lifetimeWords.formatted()) \(lifetimeWords == 1 ? "word" : "words") dictated"
+            : ""
         // Model/permission/hotkey refreshes reach this page with identical history data;
         // reloading the table and re-measuring every transcript's height each time is a
         // measured contributor to preferences lag, so skip no-op updates entirely.
@@ -276,7 +284,9 @@ final class PreferencesHistoryView: NSView, NSTableViewDataSource, NSTableViewDe
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.widthAnchor.constraint(equalToConstant: 240).isActive = true
-        let searchRow = NSStackView(views: [NSView(), searchField])
+        lifetimeWordsLabel.textColor = .secondaryLabelColor
+        lifetimeWordsLabel.font = .systemFont(ofSize: 13)
+        let searchRow = NSStackView(views: [lifetimeWordsLabel, NSView(), searchField])
         searchRow.orientation = .horizontal
         searchRow.alignment = .centerY
 

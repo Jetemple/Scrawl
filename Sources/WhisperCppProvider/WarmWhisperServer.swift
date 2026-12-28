@@ -136,8 +136,9 @@ actor WarmWhisperServer {
         // In-flight startup for same key — join the existing task
         if startupKey == key, let task = startupTask {
             let url = try await task.value
-            // Startup succeeded; re-validate the process is still alive
-            guard let p = process, p.isRunning else {
+            // Startup succeeded; re-validate the process still matches our key and is alive
+            guard serverKey == key, baseURL == url, let p = process, p.isRunning else {
+                try Task.checkCancellation()
                 shutdown()
                 return try await ensureRunning(key: key, modelPath: modelPath)
             }
@@ -159,11 +160,12 @@ actor WarmWhisperServer {
         startupKey = key
 
         let task = Task {
-            // First launch attempt
-            let port1 = try Self.allocatePort()
-            let url1 = URL(string: "http://127.0.0.1:\(port1)")!
-            let process1 = Process()
             do {
+                try Task.checkCancellation()
+                // First launch attempt
+                let port1 = try Self.allocatePort()
+                let url1 = URL(string: "http://127.0.0.1:\(port1)")!
+                let process1 = Process()
                 let serverArguments = self.makeServerArguments(
                     modelPath: modelPath, language: key.language,
                     port: port1, forceNoGPU: key.forceNoGPU
@@ -178,60 +180,69 @@ actor WarmWhisperServer {
                 process1.standardOutput = FileHandle.nullDevice
                 process1.standardError = FileHandle.nullDevice
                 try process1.run()
-            } catch {
-                if self.startupGeneration == generation { self.startupTask = nil; self.startupKey = nil }
-                throw error
-            }
 
-            // Wait for readiness; on earlyExit retry once with a fresh port.
-            let process: Process
-            let url: URL
-            do {
-                try await self.waitUntilReady(process: process1, baseURL: url1)
-                (process, url) = (process1, url1)
-            } catch StartupFailure.earlyExit {
-                // The server exited before it could bind — likely a port race between
-                // allocatePort() closing the probe socket and whisper-server calling
-                // bind(). Terminate the (already-dead) supervisor wrapper defensively,
-                // then retry with a freshly allocated port. Concurrent callers
-                // awaiting this Task transparently get the retry result.
-                process1.terminate()
-                let port2 = try Self.allocatePort()
-                let url2 = URL(string: "http://127.0.0.1:\(port2)")!
-                let process2 = Process()
+                // Wait for readiness; on earlyExit retry once with a fresh port.
+                let process: Process
+                let url: URL
                 do {
-                    let serverArguments = self.makeServerArguments(
-                        modelPath: modelPath, language: key.language,
-                        port: port2, forceNoGPU: key.forceNoGPU
-                    )
-                    let launch = Self.supervisedLaunch(
-                        serverExecutableURL: self.config.serverExecutableURL,
-                        serverArguments: serverArguments,
-                        ownerPID: ProcessInfo.processInfo.processIdentifier
-                    )
-                    process2.executableURL = launch.executableURL
-                    process2.arguments = launch.arguments
-                    process2.standardOutput = FileHandle.nullDevice
-                    process2.standardError = FileHandle.nullDevice
-                    try process2.run()
-                    try await self.waitUntilReady(process: process2, baseURL: url2)
-                } catch {
-                    process2.terminate()
-                    if self.startupGeneration == generation { self.startupTask = nil; self.startupKey = nil }
-                    // Map internal StartupFailure back to TranscriptionError for callers.
-                    switch error {
-                    case StartupFailure.earlyExit:
-                        throw TranscriptionError.executionFailed("whisper-server exited during startup")
-                    case StartupFailure.notReady:
-                        throw TranscriptionError.executionFailed("whisper-server did not become ready in 90 seconds")
-                    default:
+                    try await self.waitUntilReady(process: process1, baseURL: url1)
+                    (process, url) = (process1, url1)
+                } catch StartupFailure.earlyExit {
+                    // The server exited before it could bind — likely a port race between
+                    // allocatePort() closing the probe socket and whisper-server calling
+                    // bind(). Terminate the (already-dead) supervisor wrapper defensively,
+                    // then retry with a freshly allocated port. Concurrent callers
+                    // awaiting this Task transparently get the retry result.
+                    process1.terminate()
+                    try Task.checkCancellation()
+                    let port2 = try Self.allocatePort()
+                    let url2 = URL(string: "http://127.0.0.1:\(port2)")!
+                    let process2 = Process()
+                    do {
+                        let retryArguments = self.makeServerArguments(
+                            modelPath: modelPath, language: key.language,
+                            port: port2, forceNoGPU: key.forceNoGPU
+                        )
+                        let retryLaunch = Self.supervisedLaunch(
+                            serverExecutableURL: self.config.serverExecutableURL,
+                            serverArguments: retryArguments,
+                            ownerPID: ProcessInfo.processInfo.processIdentifier
+                        )
+                        process2.executableURL = retryLaunch.executableURL
+                        process2.arguments = retryLaunch.arguments
+                        process2.standardOutput = FileHandle.nullDevice
+                        process2.standardError = FileHandle.nullDevice
+                        try process2.run()
+                        try await self.waitUntilReady(process: process2, baseURL: url2)
+                    } catch {
+                        process2.terminate()
                         throw error
                     }
+                    (process, url) = (process2, url2)
+                } catch {
+                    process1.terminate()
+                    throw error
                 }
-                (process, url) = (process2, url2)
+
+                // Only publish after readiness is confirmed and this startup is still current
+                guard self.startupGeneration == generation, !Task.isCancelled else {
+                    process.terminate()
+                    throw CancellationError()
+                }
+                self.process = process
+                self.serverKey = key
+                self.baseURL = url
+                // Schedule an idle-offload timer so a warmed-but-never-used server
+                // doesn't hold a loaded model forever. offloadIfIdle checks
+                // inFlightRequests before actually shutting down, and transcribe's
+                // defer reschedules after each request completes.
+                self.scheduleOffload()
+                return url
             } catch {
-                process1.terminate()
-                if self.startupGeneration == generation { self.startupTask = nil; self.startupKey = nil }
+                if self.startupGeneration == generation {
+                    self.startupTask = nil
+                    self.startupKey = nil
+                }
                 // Map internal StartupFailure back to TranscriptionError for callers.
                 switch error {
                 case StartupFailure.earlyExit:
@@ -242,17 +253,6 @@ actor WarmWhisperServer {
                     throw error
                 }
             }
-
-            // Only publish after readiness is confirmed
-            self.process = process
-            self.serverKey = key
-            self.baseURL = url
-            // Schedule an idle-offload timer so a warmed-but-never-used server
-            // doesn't hold a loaded model forever. offloadIfIdle checks
-            // inFlightRequests before actually shutting down, and transcribe's
-            // defer reschedules after each request completes.
-            self.scheduleOffload()
-            return url
         }
         startupTask = task
 
@@ -295,6 +295,7 @@ actor WarmWhisperServer {
     func waitUntilReady(process: Process, baseURL: URL) async throws {
         // 60 iterations × (1s sleep + 0.5s probe timeout) ≈ 90s max budget
         for _ in 0..<60 {
+            try Task.checkCancellation()
             guard process.isRunning else {
                 throw StartupFailure.earlyExit
             }

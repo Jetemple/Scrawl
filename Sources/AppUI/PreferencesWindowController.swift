@@ -41,6 +41,7 @@ final class PreferencesWindowController: NSWindowController {
         let requestAccessibility: () -> Void
         let setModelOffloadPolicy: (ModelOffloadPolicy) -> Void
         let setWritingStyle: (WritingStyle) -> Void
+        var setAppWritingStyle: (String, WritingStyle?) -> Void = { _, _ in }
         let setMaxRecordingDuration: (MaxRecordingDuration) -> Void
         let setKeepTranscriptsInClipboardHistory: (Bool) -> Void
         let setLaunchAtLogin: (Bool) -> Void
@@ -70,6 +71,7 @@ final class PreferencesWindowController: NSWindowController {
         let dictionaryEntries: [DictionaryEntry]
         let dictionaryLoadErrorDescription: String?
         let launchAtLoginEnabled: Bool
+        var lifetimeWords = 0
     }
 
     /// One tab in the native toolbar-tab window. Raw value is the tab index.
@@ -238,6 +240,7 @@ final class PreferencesWindowController: NSWindowController {
             requestAccessibility: actions.requestAccessibility,
             setModelOffloadPolicy: actions.setModelOffloadPolicy,
             setWritingStyle: actions.setWritingStyle,
+            setAppWritingStyle: actions.setAppWritingStyle,
             setMaxRecordingDuration: actions.setMaxRecordingDuration,
             setKeepTranscriptsInClipboardHistory: actions.setKeepTranscriptsInClipboardHistory,
             setLaunchAtLogin: actions.setLaunchAtLogin
@@ -330,7 +333,8 @@ final class PreferencesWindowController: NSWindowController {
         historyView.update(
             records: snapshot.transcriptHistory,
             isEnabled: snapshot.settings.isTranscriptHistoryEnabled,
-            loadErrorDescription: snapshot.transcriptHistoryLoadErrorDescription
+            loadErrorDescription: snapshot.transcriptHistoryLoadErrorDescription,
+            lifetimeWords: snapshot.lifetimeWords
         )
         dictionaryView.update(
             entries: snapshot.dictionaryEntries,
@@ -406,8 +410,7 @@ final class PreferencesWindowController: NSWindowController {
     /// budget and reads as stutter — both eased animator groups and the legacy
     /// stepped resize were tried and looked worse than a clean snap.
     private func resizeWindowForSelectedSection() {
-        guard let window, let contentView = window.contentView else { return }
-        guard let pageView = sectionViews[visibleSection] else { return }
+        guard let window, let contentView = window.contentView, let pageView = sectionViews[visibleSection] else { return }
         let contentSize = NSSize(
             width: visibleSection.windowContentWidth,
             height: max(pageView.fittingSize.height, 260)

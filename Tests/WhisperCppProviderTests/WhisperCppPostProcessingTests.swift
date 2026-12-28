@@ -309,4 +309,11 @@ final class WhisperCppPostProcessingTests: XCTestCase {
         XCTAssertEqual(WhisperCppProvider.progressPhase(forCLIOutput: line), .transcribing)
         XCTAssertNil(WhisperCppProvider.progressPhase(forCLIOutput: "system_info: n_threads = 8 / 8"))
     }
+
+    func testWarmPathFallbackDecisionRethrowsURLErrorCancelled() {
+        XCTAssertEqual(
+            WhisperCppProvider.warmPathFallbackDecision(for: URLError(.cancelled)),
+            .rethrow
+        )
+    }
 }

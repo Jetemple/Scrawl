@@ -51,7 +51,9 @@ public enum WritingStyleFormatter {
         }
         guard end > text.startIndex, text[text.index(before: end)] == "." else { return text }
         let dotIndex = text.index(before: end)
-        if dotIndex > text.startIndex, text[text.index(before: dotIndex)] == "." { return text }
+        if dotIndex > text.startIndex, text[text.index(before: dotIndex)] == "." {
+            return text
+        }
         return String(text[..<dotIndex]) + text[end...]
     }
 
@@ -66,13 +68,12 @@ public enum WritingStyleFormatter {
         while index < text.endIndex {
             let char = text[index]
             let next = text.index(after: index)
-            let isBoundary: Bool
-            if char == "." {
-                isBoundary = isSentenceEndingPeriod(text, at: index)
+            let isBoundary: Bool = if char == "." {
+                isSentenceEndingPeriod(text, at: index)
             } else if char == "?" || char == "!" {
-                isBoundary = next == text.endIndex || text[next].isWhitespace
+                next == text.endIndex || text[next].isWhitespace
             } else {
-                isBoundary = false
+                false
             }
             if isBoundary {
                 var boundary = next
@@ -96,10 +97,17 @@ public enum WritingStyleFormatter {
         let next = text.index(after: index)
         let followedByWhitespaceOrEnd = next == text.endIndex || text[next].isWhitespace
         guard followedByWhitespaceOrEnd else { return false }
-        if index > text.startIndex, text[text.index(before: index)] == "." { return false }
-        if next < text.endIndex, text[next] == "." { return false }
+        if index > text.startIndex, text[text.index(before: index)] == "." {
+            return false
+        }
+        if next < text.endIndex, text[next] == "." {
+            return false
+        }
         if index > text.startIndex, text[text.index(before: index)].isNumber,
-           next < text.endIndex, text[next].isNumber { return false }
+           next < text.endIndex, text[next].isNumber
+        {
+            return false
+        }
         return true
     }
 }

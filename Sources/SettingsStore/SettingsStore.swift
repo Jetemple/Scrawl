@@ -99,6 +99,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hasEverAuthorizedAccessibility: Bool
     /// Default writing style for dictations. Formal leaves text as spoken.
     public var writingStyle: WritingStyle
+    /// Per-app style overrides keyed by bundle id. Apps without one use `writingStyle`.
+    public var appWritingStyles: [String: WritingStyle]
+
+    /// Chat apps read casual out of the box. Seeded once, when settings carry no overrides yet.
+    public static let seededAppWritingStyles: [String: WritingStyle] = [
+        "com.apple.MobileSMS": .casual,
+        "com.tinyspeck.slackmacgap": .casual,
+        "com.hnc.Discord": .casual,
+        "net.whatsapp.WhatsApp": .casual,
+    ]
 
     public init(
         defaultModelID: String = "ggml-small.en",
@@ -111,7 +121,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keepTranscriptsInClipboardHistory: Bool = false,
         maxRecordingDuration: MaxRecordingDuration = .fiveMinutes,
         hasEverAuthorizedAccessibility: Bool = false,
-        writingStyle: WritingStyle = .formal
+        writingStyle: WritingStyle = .formal,
+        appWritingStyles: [String: WritingStyle] = AppSettings.seededAppWritingStyles
     ) {
         self.defaultModelID = defaultModelID
         self.selectedModelID = selectedModelID
@@ -124,15 +135,21 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.maxRecordingDuration = maxRecordingDuration
         self.hasEverAuthorizedAccessibility = hasEverAuthorizedAccessibility
         self.writingStyle = writingStyle
+        self.appWritingStyles = appWritingStyles
     }
 
     public var modelID: String {
         selectedModelID
     }
 
-    /// Formats dictated text in the default writing style.
-    public func formatted(_ text: String) -> String {
-        WritingStyleFormatter.apply(style: writingStyle, to: text)
+    /// The app's own style if it has one, else the default.
+    public func writingStyle(for bundleID: String?) -> WritingStyle {
+        bundleID.flatMap { appWritingStyles[$0] } ?? writingStyle
+    }
+
+    /// Formats dictated text in the style of the app it is going into.
+    public func formatted(_ text: String, appBundleID: String? = nil) -> String {
+        WritingStyleFormatter.apply(style: writingStyle(for: appBundleID), to: text)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -148,6 +165,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case maxRecordingDuration
         case hasEverAuthorizedAccessibility
         case writingStyle
+        case appWritingStyles
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,11 +176,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
         language = try container.decodeIfPresent(String.self, forKey: .language) ?? "en"
         modelsDirectoryPath = try container.decodeIfPresent(String.self, forKey: .modelsDirectoryPath)
         isTranscriptHistoryEnabled = try container.decodeIfPresent(Bool.self, forKey: .isTranscriptHistoryEnabled) ?? true
-        modelOffloadPolicy = try container.decodeIfPresent(ModelOffloadPolicy.self, forKey: .modelOffloadPolicy) ?? .fiveMinutes
+        modelOffloadPolicy = (try? container.decodeIfPresent(ModelOffloadPolicy.self, forKey: .modelOffloadPolicy)) ?? .fiveMinutes
         keepTranscriptsInClipboardHistory = try container.decodeIfPresent(Bool.self, forKey: .keepTranscriptsInClipboardHistory) ?? false
-        maxRecordingDuration = try container.decodeIfPresent(MaxRecordingDuration.self, forKey: .maxRecordingDuration) ?? .fiveMinutes
+        maxRecordingDuration = (try? container.decodeIfPresent(MaxRecordingDuration.self, forKey: .maxRecordingDuration)) ?? .fiveMinutes
         hasEverAuthorizedAccessibility = try container.decodeIfPresent(Bool.self, forKey: .hasEverAuthorizedAccessibility) ?? false
-        writingStyle = try container.decodeIfPresent(WritingStyle.self, forKey: .writingStyle) ?? .formal
+        writingStyle = (try? container.decodeIfPresent(WritingStyle.self, forKey: .writingStyle)) ?? .formal
+        if let stored = try? container.decodeIfPresent([String: String].self, forKey: .appWritingStyles) {
+            appWritingStyles = stored.compactMapValues(WritingStyle.init(rawValue:))
+        } else {
+            // A seed matching the default would be an invisible no-op override, so skip it.
+            let defaultStyle = writingStyle
+            appWritingStyles = Self.seededAppWritingStyles.filter { $0.value != defaultStyle }
+        }
 
         if let hotkey = try container.decodeIfPresent(HotkeySetting.self, forKey: .hotkey) {
             self.hotkey = hotkey
@@ -185,6 +210,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         try container.encode(maxRecordingDuration, forKey: .maxRecordingDuration)
         try container.encode(hasEverAuthorizedAccessibility, forKey: .hasEverAuthorizedAccessibility)
         try container.encode(writingStyle, forKey: .writingStyle)
+        try container.encode(appWritingStyles.mapValues(\.rawValue), forKey: .appWritingStyles)
     }
 }
 
@@ -220,6 +246,12 @@ public final class SettingsStore: @unchecked Sendable {
     /// Use instead of a manual load → mutate → save sequence to prevent interleaved writes.
     public func mutate(_ transform: (inout AppSettings) -> Void) throws {
         try lock.withLock {
+            if let raw = defaults.data(forKey: key),
+               (try? JSONDecoder().decode(AppSettings.self, from: raw)) == nil,
+               defaults.data(forKey: "\(key).corrupt") == nil
+            {
+                defaults.set(raw, forKey: "\(key).corrupt")
+            }
             var settings = loadUnlocked()
             transform(&settings)
             try saveUnlocked(settings)

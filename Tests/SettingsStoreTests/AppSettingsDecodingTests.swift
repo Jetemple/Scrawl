@@ -148,4 +148,48 @@ final class AppSettingsDecodingTests: XCTestCase {
         XCTAssertTrue(decoded.hotkey.isModifierKey)
         XCTAssertEqual(decoded.hotkey.displayName, "Right Option")
     }
+
+    func testLegacySettingsSeedChatAppsCasual() throws {
+        let data = try XCTUnwrap(#"{"defaultModelID":"tiny.en"}"#.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        XCTAssertEqual(decoded.writingStyle(for: "com.apple.MobileSMS"), .casual)
+        XCTAssertEqual(decoded.writingStyle(for: "com.apple.mail"), .formal)
+        XCTAssertEqual(decoded.writingStyle(for: nil), .formal)
+    }
+
+    func testSeedsMatchingTheDefaultAreSkipped() throws {
+        let data = try XCTUnwrap(#"{"writingStyle":"casual"}"#.data(using: .utf8))
+        XCTAssertTrue(try JSONDecoder().decode(AppSettings.self, from: data).appWritingStyles.isEmpty)
+    }
+
+    func testRemovedSeedStaysRemovedAfterRoundTrip() throws {
+        var settings = AppSettings()
+        settings.appWritingStyles["com.apple.MobileSMS"] = nil
+        settings.appWritingStyles["com.example.notes"] = .veryCasual
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertNil(decoded.appWritingStyles["com.apple.MobileSMS"])
+        XCTAssertEqual(decoded.formatted("Hello there.", appBundleID: "com.example.notes"), "hello there")
+        XCTAssertEqual(decoded.formatted("Hello there.", appBundleID: "com.example.other"), "Hello there.")
+    }
+
+    func testUnrecognizedEnumValuesFallBackWithoutWipingOtherSettings() throws {
+        let json = """
+        {
+          "defaultModelID": "ggml-medium",
+          "selectedModelID": "ggml-medium",
+          "language": "fr",
+          "modelOffloadPolicy": "future_policy",
+          "maxRecordingDuration": "future_duration",
+          "writingStyle": "future_style"
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(decoded.selectedModelID, "ggml-medium")
+        XCTAssertEqual(decoded.language, "fr")
+        XCTAssertEqual(decoded.modelOffloadPolicy, .fiveMinutes)
+        XCTAssertEqual(decoded.maxRecordingDuration, .fiveMinutes)
+        XCTAssertEqual(decoded.writingStyle, .formal)
+    }
 }

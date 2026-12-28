@@ -126,4 +126,26 @@ final class TempFileSweeperTests: XCTestCase {
         // default prefixes not applied because we passed custom ones
         XCTAssertTrue(FileManager.default.fileExists(atPath: defaultFile.path))
     }
+
+    func testOlderThanCutoffPreservesNewerFilesAndRemovesOlderOnes() throws {
+        let staleFile = tempDir.appending(path: "scrawl-audio-stale.wav")
+        let freshFile = tempDir.appending(path: "scrawl-audio-fresh.wav")
+        FileManager.default.createFile(atPath: staleFile.path, contents: Data("stale".utf8))
+        FileManager.default.createFile(atPath: freshFile.path, contents: Data("fresh".utf8))
+
+        let cutoff = Date()
+        try FileManager.default.setAttributes(
+            [.modificationDate: cutoff.addingTimeInterval(-10)],
+            ofItemAtPath: staleFile.path
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: cutoff.addingTimeInterval(10)],
+            ofItemAtPath: freshFile.path
+        )
+
+        TempFileSweeper.sweep(directory: tempDir, olderThan: cutoff)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: freshFile.path))
+    }
 }

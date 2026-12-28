@@ -709,11 +709,11 @@ final class PreferencesWindowControllerTests: XCTestCase {
         controller.update(snapshot: makeSnapshot(dictionaryEntries: [first, second]))
         controller.selectSection(.dictionary)
 
-        XCTAssertEqual(controller.dictionarySelectedWrong, first.correct)
+        XCTAssertEqual(controller.dictionarySelectedWrong, first.wrong)
         controller.setDictionarySearchQuery("kube")
 
-        XCTAssertEqual(controller.dictionaryVisibleWrongValues, [second.correct])
-        XCTAssertEqual(controller.dictionarySelectedWrong, second.correct)
+        XCTAssertEqual(controller.dictionaryVisibleWrongValues, [second.wrong])
+        XCTAssertEqual(controller.dictionarySelectedWrong, second.wrong)
 
         controller.setDictionarySearchQuery("missing")
         XCTAssertEqual(controller.dictionaryState, .noSearchResults)
@@ -721,7 +721,7 @@ final class PreferencesWindowControllerTests: XCTestCase {
 
         controller.setDictionarySearchQuery("")
         XCTAssertEqual(controller.dictionaryState, .entries)
-        XCTAssertEqual(controller.dictionarySelectedWrong, first.correct)
+        XCTAssertEqual(controller.dictionarySelectedWrong, first.wrong)
     }
 
     @MainActor

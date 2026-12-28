@@ -154,10 +154,13 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
 
     /// No dictionary, no history. The bake-off scores this.
     func rawTranscribe(_ url: URL, modelID: String? = nil) async throws -> String {
-        let id = modelID ?? selectedEngineID
+        try await recognize(url, modelID: modelID ?? selectedEngineID, vocabulary: [])
+    }
+
+    private func recognize(_ url: URL, modelID: String, vocabulary: [String]) async throws -> String {
         do {
-            let request = TranscriptionRequest(audioFileURL: url, modelID: id)
-            return try await registry.provider(for: id).transcribe(request).text
+            let request = TranscriptionRequest(audioFileURL: url, modelID: modelID, vocabulary: vocabulary)
+            return try await registry.provider(for: modelID).transcribe(request).text
         } catch TranscriptionError.noSpeechDetected {
             throw TranscriptionServiceError.noSpeech
         }
@@ -175,7 +178,11 @@ final class TranscriptionService: DictationTranscriber, @unchecked Sendable {
         guard isModelReady else { throw TranscriptionServiceError.modelNotDownloaded }
         let startedAt = Date()
         do {
-            let raw = try await rawTranscribe(audio.fileURL)
+            let raw = try await recognize(
+                audio.fileURL,
+                modelID: selectedEngineID,
+                vocabulary: dictionary.terms().map(\.value)
+            )
             let corrected = dictionary.apply(to: raw)
             let style = styles.style(for: audio.hostBundleID)
             let text = WritingStyleFormatter.apply(style: style, to: corrected)

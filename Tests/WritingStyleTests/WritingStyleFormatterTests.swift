@@ -1,5 +1,5 @@
-import XCTest
 @testable import WritingStyle
+import XCTest
 
 final class WritingStyleFormatterTests: XCTestCase {
     func testFormalIsNoOp() {

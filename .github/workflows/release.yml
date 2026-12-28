@@ -8,6 +8,12 @@ on:
     paths:
       - Config/ScrawlApp-Info.plist
   workflow_dispatch:
+    inputs:
+      allow_republish:
+        description: "Re-upload assets for an already-tagged version (requires HEAD to match the existing tag)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,6 +38,7 @@ jobs:
         env:
           BEFORE_SHA: ${{ github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
+          ALLOW_REPUBLISH: ${{ inputs.allow_republish }}
         run: |
           set -euo pipefail
 
@@ -66,12 +73,23 @@ jobs:
           fi
 
           # Never re-publish an already-tagged version from a push event (re-runs, force-pushes).
-          # workflow_dispatch above stays exempt as the deliberate manual override.
-          if [[ "$SHOULD_RELEASE" == "true" && "$EVENT_NAME" != "workflow_dispatch" ]]; then
+          # workflow_dispatch requires explicit allow_republish=true and HEAD matching the tag.
+          if [[ "$SHOULD_RELEASE" == "true" ]]; then
             EXISTING_TAG="$(git ls-remote --tags origin "refs/tags/v$CURRENT_VERSION" 2>/dev/null || true)"
             if [[ -n "$EXISTING_TAG" ]]; then
-              echo "Tag v$CURRENT_VERSION already exists on origin; skipping release to avoid re-publishing."
-              SHOULD_RELEASE=false
+              if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
+                echo "Tag v$CURRENT_VERSION already exists on origin; skipping release to avoid re-publishing."
+                SHOULD_RELEASE=false
+              elif [[ "$ALLOW_REPUBLISH" != "true" ]]; then
+                echo "Tag v$CURRENT_VERSION already exists on origin. Pass allow_republish=true to re-publish intentionally."
+                exit 1
+              else
+                TAG_COMMIT="$(git rev-parse "refs/tags/v$CURRENT_VERSION^{commit}" 2>/dev/null || true)"
+                if [[ -z "$TAG_COMMIT" || "$TAG_COMMIT" != "$GITHUB_SHA" ]]; then
+                  echo "Refusing to re-publish v$CURRENT_VERSION: HEAD ($GITHUB_SHA) does not match tag commit (${TAG_COMMIT:-unknown})."
+                  exit 1
+                fi
+              fi
             fi
           fi
 
@@ -165,6 +183,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
           SCRAWL_CODESIGN_IDENTITY: ${{ steps.signing.outputs.signing_identity }}
+          SCRAWL_BUILD_ARCHS: "arm64 x86_64"
           SCRAWL_SKIP_BUILD: 1
           SCRAWL_SKIP_LAUNCH: 1
           VERSION: ${{ steps.version.outputs.version }}
@@ -178,6 +197,12 @@ jobs:
           SHA_PATH="$RUNNER_TEMP/Scrawl-$VERSION.sha256.txt"
 
           ./scripts/install-app.sh "$RELEASE_DIR"
+
+          APP_ARCHS="$(lipo -archs "$APP_PATH/Contents/MacOS/Scrawl")"
+          if [[ " $APP_ARCHS " != *" arm64 "* || " $APP_ARCHS " != *" x86_64 "* ]]; then
+            echo "Expected universal (arm64 + x86_64) binary, got: $APP_ARCHS"
+            exit 1
+          fi
 
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
 
@@ -225,8 +250,7 @@ jobs:
           xcrun stapler validate "$DMG_PATH"
 
           # The cask update reads the first line of this file, which must stay the zip.
-          shasum -a 256 "$ZIP_PATH" > "$SHA_PATH"
-          shasum -a 256 "$DMG_PATH" >> "$SHA_PATH"
+          (cd "$RUNNER_TEMP" && shasum -a 256 "Scrawl-$VERSION.zip" "Scrawl-$VERSION.dmg") > "$SHA_PATH"
 
           echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
           echo "dmg_path=$DMG_PATH" >> "$GITHUB_OUTPUT"

@@ -13,7 +13,7 @@ public enum DictionarySeed {
 
     /// Writes `iosDefaults` when the store has no entries. Returns whether it seeded.
     @discardableResult
-    public static func ensureSeeded<Store: DictionaryStoring>(_ store: Store) throws -> Bool {
+    public static func ensureSeeded(_ store: some DictionaryStoring) throws -> Bool {
         guard store.entries().isEmpty else { return false }
         try store.save(iosDefaults)
         return true

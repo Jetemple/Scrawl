@@ -163,6 +163,20 @@ final class AudioLevelAnalyzerTests: XCTestCase {
         XCTAssertFalse(analysis.isSilent)
     }
 
+    func testCaptureRejectsActiveAudioThatDoesNotMeetSustainedThreshold() async throws {
+        let burst = Array(repeating: Int16(4000), count: 960)
+        let gap = Array(repeating: Int16(0), count: 480)
+        let url = try Self.writeWAV(samples: burst + gap + burst + gap + burst, sampleRate: 16000)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        do {
+            _ = try await AudioCaptureService().analyzeCaptureFile(at: url)
+            XCTFail("Expected the sustained-activity check to reject the recording")
+        } catch AudioCaptureError.audioLevelTooLow {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
     @MainActor
     func testAnalyzeRunsOffMainThread() async throws {
         let url = try Self.writeWAV(samples: Self.longSpeechLikeBuffer(seconds: 600), sampleRate: 16000)

@@ -132,7 +132,8 @@ private enum PreferencesWindowSnapshotWriter {
             transcriptHistoryLoadErrorDescription: nil,
             dictionaryEntries: dictionaryEntries,
             dictionaryLoadErrorDescription: nil,
-            launchAtLoginEnabled: true
+            launchAtLoginEnabled: true,
+            lifetimeWords: 12480
         )
     }
 

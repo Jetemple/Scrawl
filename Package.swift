@@ -28,7 +28,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/FluidInference/FluidAudio.git",
-            revision: "21493f8dac5a97e65742e6ff26f42f164c2fda0f"
+            revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830" // v0.18.8
         ),
     ],
     targets: [
@@ -116,6 +116,15 @@ let package = Package(
             name: "AudioCaptureTests",
             dependencies: [
                 "AudioCapture",
+            ]
+        ),
+        .testTarget(
+            name: "DictationBenchmarkTests",
+            dependencies: [
+                "AppUI",
+                "AudioCapture",
+                "ParakeetProvider",
+                "TranscriptionCore",
             ]
         ),
         .testTarget(
