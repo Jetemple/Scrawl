@@ -97,6 +97,9 @@ struct SettingsView: View {
                 } label: {
                     RowLabel(title: "Setup guide", icon: "checklist")
                 }
+                ShareLink(item: DiagnosticsLog.shared.fileURL) {
+                    RowLabel(title: "Share diagnostics", icon: "square.and.arrow.up", detail: "Never includes what you said")
+                }
                 NavigationLink {
                     DeveloperView()
                 } label: {

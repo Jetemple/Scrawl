@@ -211,7 +211,7 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated { self?.terminate() }
             },
         ]
-        log.record("launched")
+        log.record("launched", Self.launchFields())
         // Preload the model in the background: a cold load takes ~20 s, and starting it
         // at launch means it is usually done before the mic is armed. Skipped when the
         // model was never downloaded.
@@ -256,9 +256,28 @@ final class AppModel: ObservableObject {
         guard returnsToPreviousApp else { return }
         if let route = await AppSwitcher.returnToPreviousApp(fallbackBundleID: fallbackBundleID) {
             log.record("returned", ["route": route.rawValue])
+            // iOS can accept the switch and still keep Scrawl in front, so check it really left.
+            try? await Task.sleep(for: .milliseconds(1500))
+            if UIApplication.shared.applicationState == .active {
+                log.record("returnIgnored", ["route": route.rawValue])
+            }
         } else {
-            log.record("returnFailed")
+            log.record("returnFailed", ["returnTo": fallbackBundleID ?? "none"])
         }
+    }
+
+    /// Which build on which iPhone, so a shared log can be read without asking.
+    private static func launchFields() -> [String: Any] {
+        var system = utsname()
+        uname(&system)
+        let hardware = withUnsafeBytes(of: system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let info = Bundle.main.infoDictionary
+        return [
+            "os": UIDevice.current.systemVersion,
+            "device": hardware,
+            "version": info?["CFBundleShortVersionString"] as? String ?? "?",
+            "build": info?["CFBundleVersion"] as? String ?? "?",
+        ]
     }
 
     func arm() async {

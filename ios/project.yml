@@ -11,7 +11,7 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: 0.1.0
-    CURRENT_PROJECT_VERSION: 1
+    CURRENT_PROJECT_VERSION: 2
     # Apple silicon only; FluidAudio's Parakeet path is arm64-only anyway.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 packages:
@@ -55,7 +55,10 @@ targets:
     info:
       path: ScrawlMobile/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Scrawl
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: Scrawl records your voice only while you dictate, and transcribes it on this iPhone.
         NSSpeechRecognitionUsageDescription: The bake-off compares Scrawl with Apple's recognizer, run on this iPhone only.
@@ -75,6 +78,7 @@ targets:
           - group.com.jetemple.scrawl
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   ScrawlKeyboard:
@@ -91,6 +95,8 @@ targets:
     info:
       path: ScrawlKeyboard/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Scrawl
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
@@ -107,6 +113,7 @@ targets:
           - group.com.jetemple.scrawl
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile.keyboard
   ScrawlWidgets:
     type: app-extension
@@ -120,6 +127,8 @@ targets:
     info:
       path: ScrawlWidgets/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Scrawl
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -130,6 +139,7 @@ targets:
           - group.com.jetemple.scrawl
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.jetemple.scrawl.mobile.widgets
 schemes:
   ScrawlMobile:
