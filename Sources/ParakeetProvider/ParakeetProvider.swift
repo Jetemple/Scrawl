@@ -1,11 +1,14 @@
 import Foundation
+import os
 import TranscriptionCore
 
 #if arch(arm64)
     import FluidAudio
 #endif
 
-public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionProvider, @unchecked Sendable {
+public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionProvider, RecordingFollowingProvider,
+    @unchecked Sendable
+{
     #if arch(arm64)
         private let session = ParakeetModelSession()
     #endif
@@ -19,10 +22,13 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
                 TranscriptionProgressEvent(phase: .loadingModel, modelID: request.modelID, elapsedMS: 0)
             )
 
-            // Parakeet v3 does not consume Scrawl's promptContext vocabulary biasing. Whisper keeps
-            // that behavior when a whisper.cpp model is selected.
+            // Parakeet takes the words themselves; `promptContext` is for whisper.cpp models.
             let samples = try AudioConverter().resampleAudioFile(request.audioFileURL)
-            let text = try await session.transcribe(samples: samples) {
+            let text = try await session.transcribe(
+                samples: samples,
+                recordedAt: request.audioFileURL,
+                vocabulary: request.vocabulary
+            ) {
                 request.progressHandler?(
                     TranscriptionProgressEvent(
                         phase: .transcribing,
@@ -41,6 +47,27 @@ public final class ParakeetTranscriptionProvider: ModelRetainingTranscriptionPro
             )
         #else
             throw TranscriptionError.providerUnavailable
+        #endif
+    }
+
+    public func followRecording(at url: URL, modelID: String, vocabulary: [String]) async {
+        #if arch(arm64)
+            guard modelID == TranscriptionModelID.parakeetV3 else { return }
+            await session.followRecording(at: url, vocabulary: vocabulary)
+        #endif
+    }
+
+    public func recordingIsEnding(at url: URL) async {
+        #if arch(arm64)
+            await session.recordingIsEnding(at: url)
+        #endif
+    }
+
+    public func speechHasEnded(at url: URL) async -> Bool {
+        #if arch(arm64)
+            await session.speechHasEnded(at: url)
+        #else
+            false
         #endif
     }
 
@@ -131,21 +158,109 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
 }
 
 #if arch(arm64)
+    private extension SpokenToken {
+        static func tokens(from result: ASRResult) -> [SpokenToken] {
+            (result.tokenTimings ?? []).map { SpokenToken(text: $0.token, start: $0.startTime, end: $0.endTime) }
+        }
+    }
+
     private actor ParakeetModelSession {
-        private var asrManager: AsrManager?
-        private var loadTask: Task<AsrManager, Error>?
+        private struct Loaded {
+            let manager: AsrManager
+            let models: AsrModels
+        }
+
+        private struct Decoded {
+            let text: String
+            let tokens: [SpokenToken]
+        }
+
+        private static let log = Logger(subsystem: "com.jetemple.scrawl", category: "Dictionary")
+        private static let failureLog = Logger(subsystem: "com.jetemple.scrawl", category: "FailedRecordings")
+
+        private var loaded: Loaded?
+        private var loadTask: Task<Loaded, Error>?
         private var idleOffloadSeconds: TimeInterval?
         private var idleTask: Task<Void, Never>?
         private var activityGeneration: UInt64 = 0
         private var inFlightTranscriptions = 0
+        private var follower: RecordingFollower?
 
         func warmUp(progressHandler: ModelPreparationProgressHandler?) async throws {
             _ = try await loadManager(progressHandler: progressHandler)
             scheduleOffload()
         }
 
-        func transcribe(samples: [Float], didLoadModel: @Sendable () -> Void) async throws -> String {
-            let manager = try await loadManager(progressHandler: nil)
+        func followRecording(at url: URL, vocabulary: [String]) async {
+            _ = await follower?.stop()
+            let follower = RecordingFollower(url: url) { [weak self] samples in
+                guard let self else { throw CancellationError() }
+                return try await decode(samples, vocabulary: vocabulary).tokens
+            }
+            self.follower = follower
+            await follower.start()
+        }
+
+        func recordingIsEnding(at url: URL) async {
+            guard let follower, follower.url == url else { return }
+            await follower.recordingIsEnding()
+        }
+
+        func speechHasEnded(at url: URL) async -> Bool {
+            guard let follower, follower.url == url else { return false }
+            return await follower.speechHasEnded()
+        }
+
+        func transcribe(
+            samples: [Float],
+            recordedAt url: URL,
+            vocabulary: [String],
+            didLoadModel: @Sendable () -> Void
+        ) async throws -> String {
+            var transcript: GrowingTranscript?
+            if let follower, follower.url == url {
+                self.follower = nil
+                if let text = await follower.textIfOnlySilenceFollowed(in: samples) {
+                    didLoadModel()
+                    return text
+                }
+                transcript = await follower.stop()
+            }
+            guard let transcript, transcript.canFinish(sampleCount: samples.count) else {
+                return try await finalDecode(samples, vocabulary: vocabulary, didLoadModel: didLoadModel).text
+            }
+            let start = transcript.tailStart(sampleCount: samples.count)
+            let tail = try await finalDecode(
+                Array(samples[start...]),
+                vocabulary: vocabulary,
+                didLoadModel: didLoadModel
+            )
+            return transcript.text(tail: tail.tokens, sampleCount: samples.count)
+        }
+
+        /// The decode the paste is waiting for.
+        private func finalDecode(
+            _ samples: [Float],
+            vocabulary: [String],
+            didLoadModel: @Sendable () -> Void
+        ) async throws -> Decoded {
+            try await tryingTwice {
+                try await decode(samples, vocabulary: vocabulary, didLoadModel: didLoadModel)
+            } beforeSecondTry: { error in
+                Self.failureLog.error("Decode failed, trying again: \(error.localizedDescription, privacy: .public)")
+                // The loaded copy may be what is broken, so the second try gets a fresh one.
+                if inFlightTranscriptions == 0 {
+                    loaded = nil
+                }
+            }
+        }
+
+        private func decode(
+            _ samples: [Float],
+            vocabulary: [String],
+            didLoadModel: @Sendable () -> Void = {}
+        ) async throws -> Decoded {
+            let loaded = try await loadManager(progressHandler: nil)
             didLoadModel()
 
             inFlightTranscriptions += 1
@@ -154,27 +269,53 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 scheduleOffload()
             }
 
+            let result = try await Self.transcribe(samples, with: loaded.manager)
+            let tokens = SpokenToken.tokens(from: result)
+            let suspects = VocabularyCorrection.suspects(in: tokens, vocabulary: vocabulary)
+            guard !suspects.isEmpty else { return Decoded(text: result.text, tokens: tokens) }
+
+            let certain = await VocabularyCorrection.madeUp(suspects, in: tokens)
+            var secondDecode: [SpokenToken] = []
+            if certain.count < suspects.count {
+                // A separate manager over the same loaded models, so the normal decode never favors any words.
+                let listener = AsrManager(config: .default, models: loaded.models)
+                await listener.setCustomVocabulary(suspects.map { CustomVocabularyTerm(text: $0.term) })
+                if let again = try? await Self.transcribe(samples, with: listener) {
+                    secondDecode = SpokenToken.tokens(from: again)
+                }
+            }
+            let corrected = VocabularyCorrection.apply(suspects, certain: certain, heardIn: secondDecode, to: tokens)
+            Self.log.notice("Dictionary words: suspects=\(suspects.count) certain=\(certain.count) corrected=\(corrected != tokens)")
+            guard corrected != tokens else { return Decoded(text: result.text, tokens: tokens) }
+            return Decoded(text: corrected.map(\.text).joined(), tokens: corrected)
+        }
+
+        private static func transcribe(_ samples: [Float], with manager: AsrManager) async throws -> ASRResult {
             let decoderLayers = await manager.decoderLayerCount
             var decoderState = TdtDecoderState.make(decoderLayers: decoderLayers)
-            let result = try await manager.transcribe(samples, decoderState: &decoderState)
-            return result.text
+            return try await manager.transcribe(samples, decoderState: &decoderState)
         }
 
         func setIdleOffloadSeconds(_ seconds: TimeInterval?) {
             idleOffloadSeconds = seconds
             if seconds == 0 {
                 shutdown()
-            } else if asrManager != nil {
+            } else if loaded != nil {
                 scheduleOffload()
             }
         }
 
         func shutdown() {
+            if let follower {
+                // Another pass would load the model again.
+                self.follower = nil
+                Task { await follower.stop() }
+            }
             idleTask?.cancel()
             idleTask = nil
             loadTask?.cancel()
             loadTask = nil
-            asrManager = nil
+            loaded = nil
             activityGeneration &+= 1
         }
 
@@ -197,7 +338,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
 
         static func deleteParakeetV3Cache() throws -> ParakeetModelCacheDeletionResult {
             let sizeBytes = parakeetV3CacheSizeBytes()
-            DownloadUtils.clearModelCache(forRepo: .parakeetV3, directory: fluidAudioModelsDirectory)
+            ModelHub.clearCache(for: .parakeetV3, directory: fluidAudioModelsDirectory)
             if FileManager.default.fileExists(atPath: parakeetV3CacheURL.path) {
                 try FileManager.default.removeItem(at: parakeetV3CacheURL)
             }
@@ -241,16 +382,16 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             return total
         }
 
-        private func loadManager(progressHandler: ModelPreparationProgressHandler?) async throws -> AsrManager {
-            if let asrManager {
-                return asrManager
+        private func loadManager(progressHandler: ModelPreparationProgressHandler?) async throws -> Loaded {
+            if let loaded {
+                return loaded
             }
             if let existingTask = loadTask {
                 return try await existingTask.value
             }
 
             let generation = activityGeneration
-            let fluidProgressHandler: DownloadUtils.ProgressHandler? = if let progressHandler {
+            let fluidProgressHandler: ProgressHandler? = if let progressHandler {
                 { @Sendable progress in
                     progressHandler(ParakeetDownloadProgressMapper.map(progress))
                 }
@@ -258,7 +399,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 nil
             }
 
-            let task = Task<AsrManager, Error> {
+            let task = Task<Loaded, Error> {
                 let models = try await AsrModels.downloadAndLoad(
                     version: .v3,
                     progressHandler: fluidProgressHandler
@@ -266,18 +407,18 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                 try Task.checkCancellation()
                 let manager = AsrManager(config: .default)
                 try await manager.loadModels(models)
-                return manager
+                return Loaded(manager: manager, models: models)
             }
             loadTask = task
 
             do {
-                let manager = try await task.value
+                let loaded = try await task.value
                 guard activityGeneration == generation, !Task.isCancelled else {
                     throw CancellationError()
                 }
                 loadTask = nil
-                asrManager = manager
-                return manager
+                self.loaded = loaded
+                return loaded
             } catch {
                 if activityGeneration == generation {
                     loadTask = nil
@@ -291,7 +432,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
             let generation = activityGeneration
             idleTask?.cancel()
             idleTask = nil
-            guard let seconds = idleOffloadSeconds, seconds > 0, asrManager != nil else {
+            guard let seconds = idleOffloadSeconds, seconds > 0, loaded != nil else {
                 return
             }
 
@@ -312,7 +453,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
     }
 
     enum ParakeetDownloadProgressMapper {
-        static func map(_ progress: DownloadUtils.DownloadProgress) -> ModelPreparationProgress {
+        static func map(_ progress: DownloadProgress) -> ModelPreparationProgress {
             switch progress.phase {
             case .listing:
                 return ModelPreparationProgress(fractionCompleted: nil, phase: .checkingCache)
@@ -321,7 +462,7 @@ public struct ParakeetModelCacheDeletionResult: Equatable, Sendable {
                     return ModelPreparationProgress(fractionCompleted: nil, phase: .checkingCache)
                 }
                 // FluidAudio reports byte-weighted progress in [0, 0.5] for the download half
-                // (DownloadUtils emits 0.5 * bytesDownloaded / totalBytes). Rescale to [0, 1] so
+                // (it emits 0.5 * bytesDownloaded / totalBytes). Rescale to [0, 1] so
                 // the bar climbs with real bytes through the one large model file, instead of
                 // freezing until a whole file completes (completedFiles/totalFiles sat at ~26%
                 // for minutes while the big Encoder weight downloaded).

@@ -23,6 +23,8 @@ public struct TranscriptionRequest: Sendable {
     public var modelID: String
     public var language: String
     public var promptContext: String?
+    /// Names and jargon the provider should listen for.
+    public var vocabulary: [String]
     public var progressHandler: (@Sendable (TranscriptionProgressEvent) -> Void)?
 
     public init(
@@ -30,12 +32,14 @@ public struct TranscriptionRequest: Sendable {
         modelID: String,
         language: String = "en",
         promptContext: String? = nil,
+        vocabulary: [String] = [],
         progressHandler: (@Sendable (TranscriptionProgressEvent) -> Void)? = nil
     ) {
         self.audioFileURL = audioFileURL
         self.modelID = modelID
         self.language = language
         self.promptContext = promptContext
+        self.vocabulary = vocabulary
         self.progressHandler = progressHandler
     }
 }
@@ -99,6 +103,19 @@ extension TranscriptionError: LocalizedError {
 
 public protocol TranscriptionProvider: Sendable {
     func transcribe(_ request: TranscriptionRequest) async throws -> TranscriptionResult
+}
+
+/// A provider that can start on a recording before it is finished, so less work is left when it stops.
+public protocol RecordingFollowingProvider: TranscriptionProvider {
+    /// Transcribes the recording at `url` while it is being written. A later `transcribe` call for the
+    /// same file picks up from there.
+    func followRecording(at url: URL, modelID: String, vocabulary: [String]) async
+    /// Call when the recording at `url` was asked to stop but the microphone is still open. The provider
+    /// transcribes what is there, and `transcribe` uses that text if only silence follows.
+    func recordingIsEnding(at url: URL) async
+    /// Waits, after `recordingIsEnding`, until the provider knows more. True if the last word was already said,
+    /// so the microphone can close even when music or noise keeps the room from going quiet.
+    func speechHasEnded(at url: URL) async -> Bool
 }
 
 public protocol ModelRetainingTranscriptionProvider: TranscriptionProvider {

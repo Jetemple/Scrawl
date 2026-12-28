@@ -51,18 +51,53 @@ extension StatusBarAppDelegate {
     func handleTranscriptionFailure(
         _ error: Error,
         reason: String,
-        operationGeneration: UInt64
+        operationGeneration: UInt64,
+        isRecordingKept: Bool
     ) {
         guard operationGeneration == activeOperationGeneration.current else {
+            if isRecordingKept {
+                showRecordingKept("Earlier dictation failed")
+            }
             return
         }
         runtime.overlayController.setState(.idle)
         updateStatusIcon()
         setStatus("\(reason): \(describe(error))")
+        if isRecordingKept, case TranscriptionError.timedOut = error {
+            // The same model would time out again.
+            runtime.overlayController.showTransientMessage(
+                "Transcription timed out. Pick a smaller model, then retry it from the Scrawl menu.",
+                duration: 3
+            )
+            return
+        }
         // Make sure every failure is visible without opening the menu. If no specific guidance was
         // shown, fall back to a transient overlay message in the pill the user is already watching.
-        if !presentTranscriptionGuidanceIfNeeded(for: error) {
+        if presentTranscriptionGuidanceIfNeeded(for: error) {
+            return
+        }
+        if isRecordingKept {
+            showRecordingKept("Transcription failed")
+        } else {
             runtime.overlayController.showTransientMessage("Transcription failed — \(describe(error))")
         }
+    }
+
+    /// The text was neither pasted nor saved, so the recording is all that is left of it.
+    @MainActor
+    func showUnpastedRecordingKept(after outcome: PasteOutcome, operationGeneration: UInt64) {
+        guard operationGeneration == activeOperationGeneration.current, case let .failed(reason) = outcome else {
+            showRecordingKept("Earlier dictation wasn't pasted")
+            return
+        }
+        // The reason comes last because the overlay cuts off long messages.
+        runtime.overlayController.showTransientMessage(
+            "Couldn't paste. Retry it from the Scrawl menu. \(reason)",
+            duration: 5
+        )
+    }
+
+    private func showRecordingKept(_ problem: String) {
+        runtime.overlayController.showTransientMessage("\(problem). Retry it from the Scrawl menu.", duration: 3)
     }
 }
